@@ -1,6 +1,6 @@
 [package]
 name = "magic-mime"
-version = "0.1.0"
+version = "0.1.1"
 lin = ">=0.22.0-rc.1"
 entry = "src"
 description = "Pure-Lin zero-dependency @NoGC file magic-byte type sniffer and anti-spoofing/anti-polyglot upload validator."

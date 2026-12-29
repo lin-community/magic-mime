@@ -132,3 +132,210 @@ fun TestValidateUploadAdversarialSpoofingAndPolyglots(t: ^testing.Test) {
 	t.Assert(IsErrKind(ValidateUpload("empty.png", "image/png", b"", imgPolicy), .EmptyPayload))
 	t.Assert(IsErrKind(ValidateUpload("short.png", "image/png", b"\x89PN", imgPolicy), .UnknownType))
 }
+
+@Test
+fun TestPolyglotGifarPhpSvgAndAllMachOSpoofing(t: ^testing.Test) {
+	let imgPolicy = UploadPolicy.StrictImages()
+	let docPolicy = UploadPolicy.SafeDocs()
+
+	// All 8 Mach-O / Fat Universal headers detected as MachO and rejected as ExecutableRejected
+	let machos: List[Slice[U8]] = [
+		b"\xfe\xed\xfa\xce\x00\x00\x00\x07",
+		b"\xfe\xed\xfa\xcf\x00\x00\x00\x07",
+		b"\xce\xfa\xed\xfe\x07\x00\x00\x00",
+		b"\xcf\xfa\xed\xfe\x07\x00\x00\x00",
+		b"\xca\xfe\xba\xbe\x00\x00\x00\x02",
+		b"\xbe\xba\xfe\xca\x02\x00\x00\x00",
+		b"\xca\xfe\xba\xbf\x00\x00\x00\x02",
+		b"\xbf\xba\xfe\xca\x02\x00\x00\x00",
+	]
+	for mh in machos {
+		t.Equal(DetectFileType(mh), .MachO)
+		t.Assert(IsErrKind(ValidateUpload("evil.png", "image/png", mh, imgPolicy), .ExecutableRejected))
+		t.Assert(IsErrKind(ValidateUpload("evil.pdf", "application/pdf", mh, docPolicy), .ExecutableRejected))
+	}
+
+	// Shebang (plain + UTF-8 BOM) and PHP (<?php, <?PHP, <?=, BOM+PHP) disguised as images/PDF/text
+	t.Assert(IsErrKind(ValidateUpload("s.png", "image/png", b"#!/usr/bin/env bash\nid", imgPolicy), .ExecutableRejected))
+	t.Assert(IsErrKind(ValidateUpload("s.txt", "text/plain", b"\xef\xbb\xbf#!/bin/sh\nid", docPolicy), .ExecutableRejected))
+	t.Assert(IsErrKind(ValidateUpload("p.png", "image/png", b"<?php system($_GET['c']); ?>", imgPolicy), .ExecutableRejected))
+	t.Assert(IsErrKind(ValidateUpload("p.jpg", "image/jpeg", b"  <?PHP echo 1; ?>", imgPolicy), .ExecutableRejected))
+	t.Assert(IsErrKind(ValidateUpload("p.pdf", "application/pdf", b"\xef\xbb\xbf<?= 1+1 ?>", docPolicy), .ExecutableRejected))
+	t.Assert(IsErrKind(ValidateUpload("p.txt", "text/plain", b"<?php phpinfo(); ?>", docPolicy), .ExecutableRejected))
+
+	// Embedded PHP inside valid PNG/JPEG/GIF/PDF headers -> PolyglotDetected
+	t.Assert(IsErrKind(
+		ValidateUpload("img.png", "image/png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR<?php echo 1;?>", imgPolicy),
+		.PolyglotDetected,
+	))
+	t.Assert(IsErrKind(
+		ValidateUpload("img.jpg", "image/jpeg", b"\xff\xd8\xff\xe0\x00\x10JFIF<?=system('id')?>", imgPolicy),
+		.PolyglotDetected,
+	))
+	t.Assert(IsErrKind(
+		ValidateUpload("doc.pdf", "application/pdf", b"%PDF-1.7\n%<?php eval($_POST[0]); ?>", docPolicy),
+		.PolyglotDetected,
+	))
+
+	// GIFAR & ZIP-polyglots disguised as .gif / .png / .jpg / .pdf -> PolyglotDetected
+	t.Assert(IsErrKind(
+		ValidateUpload(
+			"gifar.gif",
+			"image/gif",
+			b"GIF89a\x01\x00\x01\x00\x00\x00\x00;PK\x03\x04\x14\x00\x00\x00evil.class",
+			imgPolicy,
+		),
+		.PolyglotDetected,
+	))
+	t.Assert(IsErrKind(
+		ValidateUpload(
+			"pngzip.png",
+			"image/png",
+			b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDRPK\x03\x04\x14\x00\x00\x00a.jar",
+			imgPolicy,
+		),
+		.PolyglotDetected,
+	))
+	t.Assert(IsErrKind(
+		ValidateUpload("jpgzip.jpg", "image/jpeg", b"\xff\xd8\xff\xe0\x00\x10JFIF\x00PK\x05\x06\x00\x00", imgPolicy),
+		.PolyglotDetected,
+	))
+	t.Assert(IsErrKind(
+		ValidateUpload(
+			"pdfzip.pdf",
+			"application/pdf",
+			b"%PDF-1.7\n1 0 obj\nPK\x03\x04\x14\x00\x00\x00payload.exe",
+			docPolicy,
+		),
+		.PolyglotDetected,
+	))
+
+	// GIFAR with ZIP signature past 512 bytes (offset 1024) still caught within MAX_POLYGLOT_SCAN
+	var deepGifar = Array[U8, 1040].Zero()
+	deepGifar[0] = 'G' as U8
+	deepGifar[1] = 'I' as U8
+	deepGifar[2] = 'F' as U8
+	deepGifar[3] = '8' as U8
+	deepGifar[4] = '9' as U8
+	deepGifar[5] = 'a' as U8
+	deepGifar[1024] = 'P' as U8
+	deepGifar[1025] = 'K' as U8
+	deepGifar[1026] = 0x03u8
+	deepGifar[1027] = 0x04u8
+	t.Assert(IsErrKind(ValidateUpload("deep.gif", "image/gif", deepGifar.AsSlice(), imgPolicy), .PolyglotDetected))
+
+	// Real ZIP archive must STILL pass SafeDocs (not self-flagged as ZIP polyglot!)
+	match ValidateUpload("bundle.zip", "application/zip", b"PK\x03\x04\x14\x00\x00\x00readme.txtPK\x05\x06", docPolicy) {
+		.Ok(ft) => t.Equal(ft, .Zip)
+		.Err(_) => t.Assert(false)
+	}
+
+	// HTML-in-SVG & script-in-SVG rejected even when policy allows clean SVG markup
+	var svgPolicy = UploadPolicy.StrictImages()
+	svgPolicy.allowActiveMarkup = true
+	t.Assert(IsErrKind(
+		ValidateUpload(
+			"xss.svg",
+			"image/svg+xml",
+			b"<svg xmlns=\"http://www.w3.org/2000/svg\"><foreignObject><html><body><script>alert(1)</script></body></html></foreignObject></svg>",
+			svgPolicy,
+		),
+		.PolyglotDetected,
+	))
+	t.Assert(IsErrKind(
+		ValidateUpload("onload.svg", "image/svg+xml", b"<svg onload=alert(1)></svg>", svgPolicy),
+		.PolyglotDetected,
+	))
+	t.Assert(IsErrKind(
+		ValidateUpload(
+			"xmlsvg.svg",
+			"image/svg+xml",
+			b"<?xml version=\"1.0\"?><svg><script>x</script></svg>",
+			svgPolicy,
+		),
+		.PolyglotDetected,
+	))
+	// Clean static SVG passes when allowActiveMarkup = true
+	match ValidateUpload(
+		"logo.svg",
+		"image/svg+xml",
+		b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+		svgPolicy,
+	) {
+		.Ok(ft) => t.Equal(ft, .Svg)
+		.Err(_) => t.Assert(false)
+	}
+}
+
+@Test
+fun TestEmptyAndTruncatedInputsZeroPanic(t: ^testing.Test) {
+	// Empty, 1B, 2B, 3B truncated inputs across all binary/text/UTF-8 headers: zero panic/OOB!
+	let truncated: List[Slice[U8]] = [
+		b"", b"\x89", b"\x89P", b"\x89PN", b"\xff", b"\xff\xd8", b"\x00", b"\x00\x00",
+		b"\x00\x00\x01", b"\x00a", b"\x00as", b"\x7f", b"\x7fE", b"\x7fEL", b"\x1f", b"\x28\xb5",
+		b"\x28\xb5\x2f", b"\x04\x22\x4d", b"\x1a\x45\xdf", b"\xca\xfe\xba", b"\xcf\xfa\xed",
+		b"\x01", b"\x01\x02", b"\x01\x02\x03", b"\xc2", b"\xe0\xa0", b"\xf0\x90\x80",
+	]
+	for sample in truncated {
+		t.Equal(DetectFileType(sample), .Unknown)
+		_ = HasPolyglotMarkup(sample)
+		_ = HasZipPolyglot(sample)
+		_ = HasExecutableScript(sample)
+		_ = HasSvgActivePolyglot(sample)
+	}
+
+	// Short valid signatures (2B/3B) still behave accurately without OOB
+	t.Equal(DetectFileType(b"MZ"), .PeExe)
+	t.Equal(DetectFileType(b"\x1f\x8b"), .Gzip)
+	t.Equal(DetectFileType(b"\xff\xd8\xff"), .Jpeg)
+	t.Equal(DetectFileType(b"ID3"), .Mp3)
+	t.Equal(DetectFileType(b"a"), .Utf8Text)
+	t.Equal(DetectFileType(b"[]"), .Json)
+	t.Equal(DetectFileType(b"{}"), .Json)
+	t.Equal(DetectFileType(b"\xef\xbb\xbf[1,2]"), .Json)
+}
+
+@Test
+@When(BuildTarget.HAS_THREADS)
+fun TestConcurrentDetectAndValidateRace(t: ^testing.Test) {
+	let imgPolicy = UploadPolicy.StrictImages()
+	let docPolicy = UploadPolicy.SafeDocs()
+	let tasks: List[Task[Bool]] = []
+	var w = 0
+	for w < 8 {
+		tasks.Push(spawn {
+			var ok = true
+			var i = 0
+			for i < 250 {
+				if DetectFileType(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR") != .Png {
+					ok = false
+				}
+				if DetectFileType(b"\x28\xb5\x2f\xfd\x00") != .Zstd {
+					ok = false
+				}
+				if !IsErrKind(
+						ValidateUpload("g.gif", "image/gif", b"GIF89aPK\x03\x04evil", imgPolicy),
+						.PolyglotDetected,
+					) {
+					ok = false
+				}
+				if !IsErrKind(
+						ValidateUpload("p.pdf", "application/pdf", b"<?php echo 1;?>", docPolicy),
+						.ExecutableRejected,
+					) {
+					ok = false
+				}
+				i += 1
+			}
+			ok
+		})
+		w += 1
+	}
+	var allOk = true
+	for task in tasks {
+		if !task.Join() {
+			allOk = false
+		}
+	}
+	t.Assert(allOk)
+}

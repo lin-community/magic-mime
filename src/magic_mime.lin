@@ -278,6 +278,7 @@ def UploadPolicy {
 
 const MAX_FILENAME_BYTES: I64 = 255
 const MAX_SNIFF_SCAN: I64 = 512
+const MAX_POLYGLOT_SCAN: I64 = 4096
 
 /// Overflow-safe subtraction bounds check (`total - off >= need`).
 fun HasBytes(total: I64, off: I64, need: I64) -> Bool {
@@ -391,12 +392,61 @@ fun ContainsBytes(data: Slice[U8], maxScan: I64, pat: Slice[U8]) -> Bool {
 	false
 }
 
-fun SkipBomAndSpace(data: Slice[U8]) -> I64 {
-	var i: I64 = 0
-	let n = data.Len()
-	if HasBytes(n, 0, 3) && data[0] == 0xEFu8 && data[1] == 0xBBu8 && data[2] == 0xBFu8 {
-		i = 3
+fun ContainsBytesFrom(data: Slice[U8], startOff: I64, maxScan: I64, pat: Slice[U8]) -> Bool {
+	let limit = if data.Len() < maxScan {
+		data.Len()
+	} else {
+		maxScan
 	}
+	let plen = pat.Len()
+	if startOff < 0 || plen == 0 || limit < startOff || limit - startOff < plen {
+		return false
+	}
+	let last = limit - plen
+	var i = startOff
+	for i <= last {
+		if data[i] == pat[0] {
+			var matched = true
+			var j: I64 = 1
+			for j < plen {
+				if data[i + j] != pat[j] {
+					matched = false
+					j = plen
+				} else {
+					j += 1
+				}
+			}
+			if matched {
+				return true
+			}
+		}
+		i += 1
+	}
+	false
+}
+
+fun IsBinaryControlByte(b: I64) -> Bool {
+	// WHATWG MIME Sniffing Standard binary data bytes:
+	// 0x00..0x08, 0x0B, 0x0E..0x1A, 0x1C..0x1F, 0x7F.
+	if b == 0x7F {
+		return true
+	}
+	if b < 0x20 {
+		return b != 0x09 && b != 0x0A && b != 0x0C && b != 0x0D && b != 0x1B
+	}
+	false
+}
+
+fun SkipBom(data: Slice[U8]) -> I64 {
+	if HasBytes(data.Len(), 0, 3) && data[0] == 0xEFu8 && data[1] == 0xBBu8 && data[2] == 0xBFu8 {
+		return 3
+	}
+	0
+}
+
+fun SkipBomAndSpace(data: Slice[U8]) -> I64 {
+	var i = SkipBom(data)
+	let n = data.Len()
 	for i < n {
 		let b = data[i]
 		if b == 0x20u8 || b == 0x09u8 || b == 0x0Au8 || b == 0x0Du8 {
@@ -420,7 +470,7 @@ fun IsValidUtf8Head(data: Slice[U8]) -> Bool {
 	var i: I64 = 0
 	for i < n {
 		let b0 = data[i] as I64
-		if b0 == 0 {
+		if IsBinaryControlByte(b0) {
 			return false
 		}
 		if b0 < 0x80 {
@@ -482,11 +532,13 @@ fun IsMachO(head: Slice[U8]) -> Bool {
 	let b1 = head[1]
 	let b2 = head[2]
 	let b3 = head[3]
-	// 32/64-bit Mach-O BE/LE and Fat/Universal binary (0xCAFEBABE / 0xBEBAFECA).
-	let m32be = b0 == 0xFEu8 && b1 == 0xEDu8 && b2 == 0xFAu8 && (b3 == 0xCEu8 || b3 == 0xCFu8)
-	let m32le = (b0 == 0xCEu8 || b0 == 0xCFu8) && b1 == 0xFAu8 && b2 == 0xEDu8 && b3 == 0xFEu8
-	let fat = b0 == 0xCAu8 && b1 == 0xFEu8 && b2 == 0xBAu8 && b3 == 0xBEu8
-	m32be || m32le || fat
+	// 32/64-bit Mach-O BE/LE (0xFEEDFACE/CF, 0xCE/CFFAEDFE) and
+	// 32/64-bit Fat/Universal BE/LE (0xCAFEBABE/BF, 0xBE/BFBAFECA).
+	let mbe = b0 == 0xFEu8 && b1 == 0xEDu8 && b2 == 0xFAu8 && (b3 == 0xCEu8 || b3 == 0xCFu8)
+	let mle = (b0 == 0xCEu8 || b0 == 0xCFu8) && b1 == 0xFAu8 && b2 == 0xEDu8 && b3 == 0xFEu8
+	let fatBe = b0 == 0xCAu8 && b1 == 0xFEu8 && b2 == 0xBAu8 && (b3 == 0xBEu8 || b3 == 0xBFu8)
+	let fatLe = (b0 == 0xBEu8 || b0 == 0xBFu8) && b1 == 0xBAu8 && b2 == 0xFEu8 && b3 == 0xCAu8
+	mbe || mle || fatBe || fatLe
 }
 
 /// Detects the true file type from header magic bytes (zero allocations, overflow-safe).
@@ -604,13 +656,49 @@ pub fun DetectFileType(head: Slice[U8]) -> FileType {
 	.Unknown
 }
 
-/// Detects active-content or script polyglot markers inside header bytes.
+/// Detects leading executable script headers: shebang (`#!`, with optional UTF-8 BOM)
+/// or PHP open tags (`<?php` / `<?=`, with optional UTF-8 BOM and whitespace).
+pub fun HasExecutableScript(head: Slice[U8]) -> Bool {
+	let bomOff = SkipBom(head)
+	if MatchBytesAt(head, bomOff, b"#!") {
+		return true
+	}
+	let start = SkipBomAndSpace(head)
+	MatchAsciiFoldAt(head, start, b"<?php") || MatchBytesAt(head, start, b"<?=")
+}
+
+/// Detects embedded ZIP archive headers (GIFAR / PNG-ZIP / JPEG-ZIP / PDF-ZIP polyglots)
+/// starting after byte 0 within the bounded scan window.
+pub fun HasZipPolyglot(head: Slice[U8]) -> Bool {
+	ContainsBytesFrom(head, 1, MAX_POLYGLOT_SCAN, b"PK\x03\x04") ||
+		ContainsBytesFrom(head, 1, MAX_POLYGLOT_SCAN, b"PK\x05\x06")
+}
+
+/// Detects active script, HTML-in-SVG, or PHP smuggling inside SVG markup.
+pub fun HasSvgActivePolyglot(head: Slice[U8]) -> Bool {
+	ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<script") ||
+		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<!doctype html") ||
+		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<html") ||
+		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<foreignobject") ||
+		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<iframe") ||
+		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"javascript:") ||
+		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"onload=") ||
+		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"onerror=") ||
+		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<?php") ||
+		ContainsBytes(head, MAX_POLYGLOT_SCAN, b"<?=")
+}
+
+/// Detects active-content, PHP, or script polyglot markers inside header bytes.
 pub fun HasPolyglotMarkup(head: Slice[U8]) -> Bool {
-	if ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"<script") ||
-			ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"<!doctype html") ||
-			ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"<html") ||
-			ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"<svg") ||
-			ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"javascript:") || MatchBytesAt(head, 0, b"#!") {
+	if ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<script") ||
+			ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<!doctype html") ||
+			ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<html") ||
+			ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<svg") ||
+			ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<iframe") ||
+			ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"javascript:") ||
+			ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<?php") ||
+			ContainsBytes(head, MAX_POLYGLOT_SCAN, b"<?=") ||
+			MatchBytesAt(head, SkipBom(head), b"#!") {
 		return true
 	}
 	false
@@ -827,19 +915,41 @@ pub fun ValidateUpload(
 			message: "magic-mime: executable payload rejected"
 		})
 	}
-	if policy.rejectPolyglot && !detected.IsActiveMarkup() && detected != .Json && detected != .Utf8Text {
-		if HasPolyglotMarkup(head) {
-			return .Err(MagicError{
-				kind: .PolyglotDetected
-				message: "magic-mime: active markup or script polyglot detected"
-			})
-		}
-	}
-	if policy.rejectPolyglot && !policy.allowExecutables && MatchBytesAt(head, 0, b"#!") {
+	if !policy.allowExecutables && HasExecutableScript(head) {
 		return .Err(MagicError{
 			kind: .ExecutableRejected
-			message: "magic-mime: shebang script rejected"
+			message: "magic-mime: script payload (shebang or PHP) rejected"
 		})
+	}
+	if policy.rejectPolyglot {
+		if detected == .Svg && policy.allowActiveMarkup && HasSvgActivePolyglot(head) {
+			return .Err(MagicError{
+				kind: .PolyglotDetected
+				message: "magic-mime: active HTML/script/PHP polyglot inside SVG detected"
+			})
+		}
+		if !detected.IsActiveMarkup() && detected != .Json && detected != .Utf8Text {
+			if HasPolyglotMarkup(head) {
+				return .Err(MagicError{
+					kind: .PolyglotDetected
+					message: "magic-mime: active markup or script polyglot detected"
+				})
+			}
+			if detected != .Zip && detected != .OoxmlZip && HasZipPolyglot(head) {
+				return .Err(MagicError{
+					kind: .PolyglotDetected
+					message: "magic-mime: embedded ZIP/GIFAR polyglot detected"
+				})
+			}
+		} else if detected == .Utf8Text || detected == .Json || detected == .Xml {
+			if ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<?php") ||
+					ContainsBytes(head, MAX_POLYGLOT_SCAN, b"<?=") {
+				return .Err(MagicError{
+					kind: .PolyglotDetected
+					message: "magic-mime: embedded PHP polyglot detected"
+				})
+			}
+		}
 	}
 	if !IsAllowedByPolicy(detected, policy) {
 		return .Err(MagicError{
