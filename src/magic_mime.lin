@@ -1,0 +1,866 @@
+//! Pure-Lin, zero-dependency, `@NoGC` file magic-byte type sniffer and
+//! anti-spoofing / anti-polyglot upload validator.
+
+@file:NoGC
+
+pub enum FileType {
+	Png
+	Jpeg
+	Gif
+	WebP
+	Bmp
+	Ico
+	Pdf
+	Zip
+	OoxmlZip
+	Gzip
+	Zstd
+	Lz4
+	Tar
+	Mp4
+	Flv
+	WebM
+	Mp3
+	Wav
+	Flac
+	Ogg
+	Wasm
+	Elf
+	MachO
+	PeExe
+	Svg
+	Html
+	Xml
+	Json
+	Utf8Text
+	Unknown
+}
+
+def FileType: Eq {
+	pub fun Eq(self, other: FileType) -> Bool {
+		self.Code() == other.Code()
+	}
+}
+
+def FileType {
+	pub fun Code(self) -> I64 {
+		match self {
+			.Png => 1
+			.Jpeg => 2
+			.Gif => 3
+			.WebP => 4
+			.Bmp => 5
+			.Ico => 6
+			.Pdf => 7
+			.Zip => 8
+			.OoxmlZip => 9
+			.Gzip => 10
+			.Zstd => 11
+			.Lz4 => 12
+			.Tar => 13
+			.Mp4 => 14
+			.Flv => 15
+			.WebM => 16
+			.Mp3 => 17
+			.Wav => 18
+			.Flac => 19
+			.Ogg => 20
+			.Wasm => 21
+			.Elf => 22
+			.MachO => 23
+			.PeExe => 24
+			.Svg => 25
+			.Html => 26
+			.Xml => 27
+			.Json => 28
+			.Utf8Text => 29
+			.Unknown => 0
+		}
+	}
+
+	pub fun MimeType(self) -> String {
+		match self {
+			.Png => "image/png"
+			.Jpeg => "image/jpeg"
+			.Gif => "image/gif"
+			.WebP => "image/webp"
+			.Bmp => "image/bmp"
+			.Ico => "image/x-icon"
+			.Pdf => "application/pdf"
+			.Zip => "application/zip"
+			.OoxmlZip => "application/vnd.openxmlformats-officedocument"
+			.Gzip => "application/gzip"
+			.Zstd => "application/zstd"
+			.Lz4 => "application/x-lz4"
+			.Tar => "application/x-tar"
+			.Mp4 => "video/mp4"
+			.Flv => "video/x-flv"
+			.WebM => "video/webm"
+			.Mp3 => "audio/mpeg"
+			.Wav => "audio/wav"
+			.Flac => "audio/flac"
+			.Ogg => "audio/ogg"
+			.Wasm => "application/wasm"
+			.Elf => "application/x-elf"
+			.MachO => "application/x-mach-binary"
+			.PeExe => "application/vnd.microsoft.portable-executable"
+			.Svg => "image/svg+xml"
+			.Html => "text/html"
+			.Xml => "application/xml"
+			.Json => "application/json"
+			.Utf8Text => "text/plain"
+			.Unknown => "application/octet-stream"
+		}
+	}
+
+	pub fun IsImage(self) -> Bool {
+		match self {
+			.Png => true
+			.Jpeg => true
+			.Gif => true
+			.WebP => true
+			.Bmp => true
+			.Ico => true
+			_ => false
+		}
+	}
+
+	pub fun IsExecutable(self) -> Bool {
+		match self {
+			.Elf => true
+			.MachO => true
+			.PeExe => true
+			.Wasm => true
+			_ => false
+		}
+	}
+
+	pub fun IsActiveMarkup(self) -> Bool {
+		match self {
+			.Html => true
+			.Svg => true
+			.Xml => true
+			_ => false
+		}
+	}
+
+	pub fun IsAudioVideo(self) -> Bool {
+		match self {
+			.Mp4 => true
+			.Flv => true
+			.WebM => true
+			.Mp3 => true
+			.Wav => true
+			.Flac => true
+			.Ogg => true
+			_ => false
+		}
+	}
+}
+
+pub enum MagicErrorKind {
+	InvalidFilename
+	EmptyPayload
+	TypeDisallowed
+	ExtensionMismatch
+	MimeMismatch
+	ExecutableRejected
+	PolyglotDetected
+	UnknownType
+}
+
+def MagicErrorKind: Eq {
+	pub fun Eq(self, other: MagicErrorKind) -> Bool {
+		self.Code() == other.Code()
+	}
+}
+
+def MagicErrorKind {
+	pub fun Code(self) -> I64 {
+		match self {
+			.InvalidFilename => 1
+			.EmptyPayload => 2
+			.TypeDisallowed => 3
+			.ExtensionMismatch => 4
+			.MimeMismatch => 5
+			.ExecutableRejected => 6
+			.PolyglotDetected => 7
+			.UnknownType => 8
+		}
+	}
+
+	pub fun ToStaticString(self) -> String {
+		match self {
+			.InvalidFilename => "invalid_filename"
+			.EmptyPayload => "empty_payload"
+			.TypeDisallowed => "type_disallowed"
+			.ExtensionMismatch => "extension_mismatch"
+			.MimeMismatch => "mime_mismatch"
+			.ExecutableRejected => "executable_rejected"
+			.PolyglotDetected => "polyglot_detected"
+			.UnknownType => "unknown_type"
+		}
+	}
+}
+
+pub struct MagicError {
+	pub kind: MagicErrorKind
+	pub message: String
+}
+
+pub struct UploadPolicy {
+	pub allowImages: Bool
+	pub allowPdf: Bool
+	pub allowArchives: Bool
+	pub allowOffice: Bool
+	pub allowAudioVideo: Bool
+	pub allowText: Bool
+	pub allowJson: Bool
+	pub allowActiveMarkup: Bool
+	pub allowExecutables: Bool
+	pub strictExtMatch: Bool
+	pub strictMimeMatch: Bool
+	pub rejectPolyglot: Bool
+}
+
+def UploadPolicy {
+	pub fun StrictImages() -> UploadPolicy {
+		UploadPolicy{
+			allowImages: true
+			allowPdf: false
+			allowArchives: false
+			allowOffice: false
+			allowAudioVideo: false
+			allowText: false
+			allowJson: false
+			allowActiveMarkup: false
+			allowExecutables: false
+			strictExtMatch: true
+			strictMimeMatch: true
+			rejectPolyglot: true
+		}
+	}
+
+	pub fun SafeMedia() -> UploadPolicy {
+		UploadPolicy{
+			allowImages: true
+			allowPdf: false
+			allowArchives: false
+			allowOffice: false
+			allowAudioVideo: true
+			allowText: false
+			allowJson: false
+			allowActiveMarkup: false
+			allowExecutables: false
+			strictExtMatch: true
+			strictMimeMatch: true
+			rejectPolyglot: true
+		}
+	}
+
+	pub fun SafeDocs() -> UploadPolicy {
+		UploadPolicy{
+			allowImages: true
+			allowPdf: true
+			allowArchives: true
+			allowOffice: true
+			allowAudioVideo: false
+			allowText: true
+			allowJson: true
+			allowActiveMarkup: false
+			allowExecutables: false
+			strictExtMatch: true
+			strictMimeMatch: true
+			rejectPolyglot: true
+		}
+	}
+}
+
+const MAX_FILENAME_BYTES: I64 = 255
+const MAX_SNIFF_SCAN: I64 = 512
+
+/// Overflow-safe subtraction bounds check (`total - off >= need`).
+fun HasBytes(total: I64, off: I64, need: I64) -> Bool {
+	if off < 0 || need < 0 || total < off {
+		return false
+	}
+	total - off >= need
+}
+
+fun MatchBytesAt(data: Slice[U8], off: I64, pat: Slice[U8]) -> Bool {
+	let n = pat.Len()
+	if !HasBytes(data.Len(), off, n) {
+		return false
+	}
+	var i: I64 = 0
+	for i < n {
+		if data[off + i] != pat[i] {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+fun ToLowerAscii(b: U8) -> U8 {
+	if b >= 0x41u8 && b <= 0x5Au8 {
+		b + 0x20u8
+	} else {
+		b
+	}
+}
+
+fun MatchAsciiFoldAt(data: Slice[U8], off: I64, lowerPat: Slice[U8]) -> Bool {
+	let n = lowerPat.Len()
+	if !HasBytes(data.Len(), off, n) {
+		return false
+	}
+	var i: I64 = 0
+	for i < n {
+		if ToLowerAscii(data[off + i]) != lowerPat[i] {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+fun ContainsAsciiFold(data: Slice[U8], maxScan: I64, lowerPat: Slice[U8]) -> Bool {
+	let limit = if data.Len() < maxScan {
+		data.Len()
+	} else {
+		maxScan
+	}
+	let plen = lowerPat.Len()
+	if plen == 0 || limit < plen {
+		return false
+	}
+	let last = limit - plen
+	var i: I64 = 0
+	for i <= last {
+		if ToLowerAscii(data[i]) == lowerPat[0] {
+			var matched = true
+			var j: I64 = 1
+			for j < plen {
+				if ToLowerAscii(data[i + j]) != lowerPat[j] {
+					matched = false
+					j = plen
+				} else {
+					j += 1
+				}
+			}
+			if matched {
+				return true
+			}
+		}
+		i += 1
+	}
+	false
+}
+
+fun ContainsBytes(data: Slice[U8], maxScan: I64, pat: Slice[U8]) -> Bool {
+	let limit = if data.Len() < maxScan {
+		data.Len()
+	} else {
+		maxScan
+	}
+	let plen = pat.Len()
+	if plen == 0 || limit < plen {
+		return false
+	}
+	let last = limit - plen
+	var i: I64 = 0
+	for i <= last {
+		if data[i] == pat[0] {
+			var matched = true
+			var j: I64 = 1
+			for j < plen {
+				if data[i + j] != pat[j] {
+					matched = false
+					j = plen
+				} else {
+					j += 1
+				}
+			}
+			if matched {
+				return true
+			}
+		}
+		i += 1
+	}
+	false
+}
+
+fun SkipBomAndSpace(data: Slice[U8]) -> I64 {
+	var i: I64 = 0
+	let n = data.Len()
+	if HasBytes(n, 0, 3) && data[0] == 0xEFu8 && data[1] == 0xBBu8 && data[2] == 0xBFu8 {
+		i = 3
+	}
+	for i < n {
+		let b = data[i]
+		if b == 0x20u8 || b == 0x09u8 || b == 0x0Au8 || b == 0x0Du8 {
+			i += 1
+		} else {
+			return i
+		}
+	}
+	i
+}
+
+fun IsValidUtf8Head(data: Slice[U8]) -> Bool {
+	let n = if data.Len() < MAX_SNIFF_SCAN {
+		data.Len()
+	} else {
+		MAX_SNIFF_SCAN
+	}
+	if n == 0 {
+		return false
+	}
+	var i: I64 = 0
+	for i < n {
+		let b0 = data[i] as I64
+		if b0 == 0 {
+			return false
+		}
+		if b0 < 0x80 {
+			i += 1
+		} else if b0 >= 0xC2 && b0 <= 0xDF {
+			if !HasBytes(n, i, 2) {
+				// Allow clean truncation at the end of a header slice.
+				return i + 1 == n && data.Len() > MAX_SNIFF_SCAN
+			}
+			if ((data[i + 1] as I64) & 0xC0) != 0x80 {
+				return false
+			}
+			i += 2
+		} else if b0 >= 0xE0 && b0 <= 0xEF {
+			if !HasBytes(n, i, 3) {
+				return data.Len() > MAX_SNIFF_SCAN
+			}
+			let b1 = data[i + 1] as I64
+			let b2 = data[i + 2] as I64
+			if (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 {
+				return false
+			}
+			if b0 == 0xE0 && b1 < 0xA0 {
+				return false
+			}
+			if b0 == 0xED && b1 >= 0xA0 {
+				return false
+			}
+			i += 3
+		} else if b0 >= 0xF0 && b0 <= 0xF4 {
+			if !HasBytes(n, i, 4) {
+				return data.Len() > MAX_SNIFF_SCAN
+			}
+			let b1 = data[i + 1] as I64
+			let b2 = data[i + 2] as I64
+			let b3 = data[i + 3] as I64
+			if (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80 {
+				return false
+			}
+			if b0 == 0xF0 && b1 < 0x90 {
+				return false
+			}
+			if b0 == 0xF4 && b1 >= 0x90 {
+				return false
+			}
+			i += 4
+		} else {
+			return false
+		}
+	}
+	true
+}
+
+fun IsMachO(head: Slice[U8]) -> Bool {
+	if !HasBytes(head.Len(), 0, 4) {
+		return false
+	}
+	let b0 = head[0]
+	let b1 = head[1]
+	let b2 = head[2]
+	let b3 = head[3]
+	// 32/64-bit Mach-O BE/LE and Fat/Universal binary (0xCAFEBABE / 0xBEBAFECA).
+	let m32be = b0 == 0xFEu8 && b1 == 0xEDu8 && b2 == 0xFAu8 && (b3 == 0xCEu8 || b3 == 0xCFu8)
+	let m32le = (b0 == 0xCEu8 || b0 == 0xCFu8) && b1 == 0xFAu8 && b2 == 0xEDu8 && b3 == 0xFEu8
+	let fat = b0 == 0xCAu8 && b1 == 0xFEu8 && b2 == 0xBAu8 && b3 == 0xBEu8
+	m32be || m32le || fat
+}
+
+/// Detects the true file type from header magic bytes (zero allocations, overflow-safe).
+pub fun DetectFileType(head: Slice[U8]) -> FileType {
+	let n = head.Len()
+	if n == 0 {
+		return .Unknown
+	}
+	// Images
+	if MatchBytesAt(head, 0, b"\x89PNG\r\n\x1a\n") {
+		return .Png
+	}
+	if HasBytes(n, 0, 3) && head[0] == 0xFFu8 && head[1] == 0xD8u8 && head[2] == 0xFFu8 {
+		return .Jpeg
+	}
+	if MatchBytesAt(head, 0, b"GIF87a") || MatchBytesAt(head, 0, b"GIF89a") {
+		return .Gif
+	}
+	if MatchBytesAt(head, 0, b"RIFF") && MatchBytesAt(head, 8, b"WEBP") {
+		return .WebP
+	}
+	if MatchBytesAt(head, 0, b"BM") && n >= 14 {
+		return .Bmp
+	}
+	if HasBytes(n, 0, 4) && head[0] == 0x00u8 && head[1] == 0x00u8 && head[2] == 0x01u8 && head[3] == 0x00u8 {
+		return .Ico
+	}
+	// Documents & Archives
+	if MatchBytesAt(head, 0, b"%PDF-") {
+		return .Pdf
+	}
+	if HasBytes(n, 0, 4) && head[0] == 0x50u8 && head[1] == 0x4Bu8 &&
+			((head[2] == 0x03u8 && head[3] == 0x04u8) || (head[2] == 0x05u8 && head[3] == 0x06u8) ||
+			(head[2] == 0x07u8 && head[3] == 0x08u8)) {
+		if ContainsBytes(head, MAX_SNIFF_SCAN, b"[Content_Types].xml") ||
+				ContainsBytes(head, MAX_SNIFF_SCAN, b"word/") ||
+				ContainsBytes(head, MAX_SNIFF_SCAN, b"xl/") ||
+				ContainsBytes(head, MAX_SNIFF_SCAN, b"ppt/") {
+			return .OoxmlZip
+		}
+		return .Zip
+	}
+	if HasBytes(n, 0, 2) && head[0] == 0x1Fu8 && head[1] == 0x8Bu8 {
+		return .Gzip
+	}
+	if HasBytes(n, 0, 4) && head[0] == 0x28u8 && head[1] == 0xB5u8 && head[2] == 0x2Fu8 && head[3] == 0xFDu8 {
+		return .Zstd
+	}
+	if HasBytes(n, 0, 4) && head[0] == 0x04u8 && head[1] == 0x22u8 && head[2] == 0x4Du8 && head[3] == 0x18u8 {
+		return .Lz4
+	}
+	if MatchBytesAt(head, 257, b"ustar") {
+		return .Tar
+	}
+	// Audio / Video
+	if MatchBytesAt(head, 4, b"ftyp") {
+		return .Mp4
+	}
+	if MatchBytesAt(head, 0, b"FLV\x01") {
+		return .Flv
+	}
+	if HasBytes(n, 0, 4) && head[0] == 0x1Au8 && head[1] == 0x45u8 && head[2] == 0xDFu8 && head[3] == 0xA3u8 {
+		return .WebM
+	}
+	if MatchBytesAt(head, 0, b"ID3") ||
+			(HasBytes(n, 0, 2) && head[0] == 0xFFu8 && (head[1] & 0xE0u8) == 0xE0u8 && (head[1] & 0x06u8) != 0x00u8) {
+		return .Mp3
+	}
+	if MatchBytesAt(head, 0, b"RIFF") && MatchBytesAt(head, 8, b"WAVE") {
+		return .Wav
+	}
+	if MatchBytesAt(head, 0, b"fLaC") {
+		return .Flac
+	}
+	if MatchBytesAt(head, 0, b"OggS") {
+		return .Ogg
+	}
+	// Executables
+	if MatchBytesAt(head, 0, b"\x00asm") {
+		return .Wasm
+	}
+	if MatchBytesAt(head, 0, b"\x7fELF") {
+		return .Elf
+	}
+	if IsMachO(head) {
+		return .MachO
+	}
+	if MatchBytesAt(head, 0, b"MZ") {
+		return .PeExe
+	}
+	// Active markup & text (after optional UTF-8 BOM + whitespace)
+	let start = SkipBomAndSpace(head)
+	if start < n {
+		if MatchAsciiFoldAt(head, start, b"<!doctype html") ||
+				MatchAsciiFoldAt(head, start, b"<html") || MatchAsciiFoldAt(head, start, b"<script") {
+			return .Html
+		}
+		if MatchAsciiFoldAt(head, start, b"<svg") {
+			return .Svg
+		}
+		if MatchAsciiFoldAt(head, start, b"<?xml") {
+			if ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"<svg") {
+				return .Svg
+			}
+			return .Xml
+		}
+		let first = head[start]
+		if (first == 0x7Bu8 || first == 0x5Bu8) && IsValidUtf8Head(head) {
+			return .Json
+		}
+		if IsValidUtf8Head(head) {
+			return .Utf8Text
+		}
+	}
+	.Unknown
+}
+
+/// Detects active-content or script polyglot markers inside header bytes.
+pub fun HasPolyglotMarkup(head: Slice[U8]) -> Bool {
+	if ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"<script") ||
+			ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"<!doctype html") ||
+			ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"<html") ||
+			ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"<svg") ||
+			ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"javascript:") || MatchBytesAt(head, 0, b"#!") {
+		return true
+	}
+	false
+}
+
+/// Validates filename against path traversal, separators, NUL, and control characters.
+pub fun IsSafeFilename(filename: String) -> Bool {
+	let bs = filename.Bytes()
+	let n = bs.Len()
+	if n == 0 || n > MAX_FILENAME_BYTES {
+		return false
+	}
+	if bs[0] == 0x20u8 || bs[n - 1] == 0x20u8 || bs[0] == 0x2Eu8 || bs[n - 1] == 0x2Eu8 {
+		return false
+	}
+	var i: I64 = 0
+	for i < n {
+		let b = bs[i]
+		if b < 0x20u8 || b == 0x7Fu8 || b == 0x2Fu8 || b == 0x5Cu8 {
+			return false
+		}
+		if b == 0x2Eu8 && i + 1 < n && bs[i + 1] == 0x2Eu8 {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+fun ExtMatchesSlice(ext: Slice[U8], lowerPat: Slice[U8]) -> Bool {
+	if ext.Len() != lowerPat.Len() {
+		return false
+	}
+	var i: I64 = 0
+	for i < ext.Len() {
+		if ToLowerAscii(ext[i]) != lowerPat[i] {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+fun FilenameExtension(bs: Slice[U8]) -> Slice[U8] {
+	var i = bs.Len() - 1
+	for i >= 0 {
+		if bs[i] == 0x2Eu8 {
+			return bs[i + 1..bs.Len()]
+		}
+		i -= 1
+	}
+	b""
+}
+
+fun ExtensionMatchesType(ext: Slice[U8], ft: FileType) -> Bool {
+	if ext.Len() == 0 {
+		return false
+	}
+	match ft {
+		.Png => ExtMatchesSlice(ext, b"png")
+		.Jpeg => ExtMatchesSlice(ext, b"jpg") || ExtMatchesSlice(ext, b"jpeg")
+		.Gif => ExtMatchesSlice(ext, b"gif")
+		.WebP => ExtMatchesSlice(ext, b"webp")
+		.Bmp => ExtMatchesSlice(ext, b"bmp")
+		.Ico => ExtMatchesSlice(ext, b"ico")
+		.Pdf => ExtMatchesSlice(ext, b"pdf")
+		.Zip => ExtMatchesSlice(ext, b"zip")
+		.OoxmlZip => ExtMatchesSlice(ext, b"docx") || ExtMatchesSlice(ext, b"xlsx") ||
+			ExtMatchesSlice(ext, b"pptx") || ExtMatchesSlice(ext, b"zip")
+		.Gzip => ExtMatchesSlice(ext, b"gz") || ExtMatchesSlice(ext, b"gzip")
+		.Zstd => ExtMatchesSlice(ext, b"zst") || ExtMatchesSlice(ext, b"zstd")
+		.Lz4 => ExtMatchesSlice(ext, b"lz4")
+		.Tar => ExtMatchesSlice(ext, b"tar")
+		.Mp4 => ExtMatchesSlice(ext, b"mp4") || ExtMatchesSlice(ext, b"m4a") ||
+			ExtMatchesSlice(ext, b"m4v") || ExtMatchesSlice(ext, b"mov")
+		.Flv => ExtMatchesSlice(ext, b"flv")
+		.WebM => ExtMatchesSlice(ext, b"webm") || ExtMatchesSlice(ext, b"mkv")
+		.Mp3 => ExtMatchesSlice(ext, b"mp3")
+		.Wav => ExtMatchesSlice(ext, b"wav")
+		.Flac => ExtMatchesSlice(ext, b"flac")
+		.Ogg => ExtMatchesSlice(ext, b"ogg") || ExtMatchesSlice(ext, b"oga") ||
+			ExtMatchesSlice(ext, b"ogv") || ExtMatchesSlice(ext, b"opus")
+		.Wasm => ExtMatchesSlice(ext, b"wasm")
+		.Elf => ExtMatchesSlice(ext, b"elf") || ExtMatchesSlice(ext, b"so") || ExtMatchesSlice(ext, b"bin")
+		.MachO => ExtMatchesSlice(ext, b"dylib") || ExtMatchesSlice(ext, b"bin")
+		.PeExe => ExtMatchesSlice(ext, b"exe") || ExtMatchesSlice(ext, b"dll")
+		.Svg => ExtMatchesSlice(ext, b"svg")
+		.Html => ExtMatchesSlice(ext, b"html") || ExtMatchesSlice(ext, b"htm")
+		.Xml => ExtMatchesSlice(ext, b"xml")
+		.Json => ExtMatchesSlice(ext, b"json")
+		.Utf8Text => ExtMatchesSlice(ext, b"txt") || ExtMatchesSlice(ext, b"csv") ||
+			ExtMatchesSlice(ext, b"md") || ExtMatchesSlice(ext, b"log") ||
+			ExtMatchesSlice(ext, b"toml") || ExtMatchesSlice(ext, b"yaml") ||
+			ExtMatchesSlice(ext, b"yml")
+		.Unknown => false
+	}
+}
+
+fun StripMimeParams(mime: Slice[U8]) -> Slice[U8] {
+	var end = mime.Len()
+	var i: I64 = 0
+	for i < end {
+		if mime[i] == 0x3Bu8 {
+			end = i
+			i = end
+		} else {
+			i += 1
+		}
+	}
+	var start: I64 = 0
+	for start < end && (mime[start] == 0x20u8 || mime[start] == 0x09u8) {
+		start += 1
+	}
+	for end > start && (mime[end - 1] == 0x20u8 || mime[end - 1] == 0x09u8) {
+		end -= 1
+	}
+	mime[start..end]
+}
+
+fun MimeMatchesType(declaredMime: String, ft: FileType) -> Bool {
+	let base = StripMimeParams(declaredMime.Bytes())
+	if base.Len() == 0 {
+		return true
+	}
+	match ft {
+		.OoxmlZip => {
+			if ExtMatchesSlice(base, b"application/zip") {
+				return true
+			}
+			let prefix = b"application/vnd.openxmlformats-officedocument"
+			if HasBytes(base.Len(), 0, prefix.Len()) {
+				return MatchAsciiFoldAt(base, 0, prefix)
+			}
+			false
+		}
+		.Utf8Text => {
+			ExtMatchesSlice(base, b"text/plain") || ExtMatchesSlice(base, b"text/csv") ||
+				ExtMatchesSlice(base, b"text/markdown") ||
+				ExtMatchesSlice(base, b"application/toml") ||
+				ExtMatchesSlice(base, b"application/yaml") ||
+				ExtMatchesSlice(base, b"application/x-yaml")
+		}
+		.Xml => ExtMatchesSlice(base, b"application/xml") || ExtMatchesSlice(base, b"text/xml")
+		.Wav => ExtMatchesSlice(base, b"audio/wav") || ExtMatchesSlice(base, b"audio/x-wav")
+		.Mp4 => ExtMatchesSlice(base, b"video/mp4") || ExtMatchesSlice(base, b"audio/mp4") ||
+			ExtMatchesSlice(base, b"video/quicktime")
+		.Unknown => false
+		_ => ExtMatchesSlice(base, ft.MimeType().Bytes())
+	}
+}
+
+fun IsAllowedByPolicy(ft: FileType, policy: UploadPolicy) -> Bool {
+	match ft {
+		.Png => policy.allowImages
+		.Jpeg => policy.allowImages
+		.Gif => policy.allowImages
+		.WebP => policy.allowImages
+		.Bmp => policy.allowImages
+		.Ico => policy.allowImages
+		.Pdf => policy.allowPdf
+		.Zip => policy.allowArchives
+		.Gzip => policy.allowArchives
+		.Zstd => policy.allowArchives
+		.Lz4 => policy.allowArchives
+		.Tar => policy.allowArchives
+		.OoxmlZip => policy.allowOffice
+		.Mp4 => policy.allowAudioVideo
+		.Flv => policy.allowAudioVideo
+		.WebM => policy.allowAudioVideo
+		.Mp3 => policy.allowAudioVideo
+		.Wav => policy.allowAudioVideo
+		.Flac => policy.allowAudioVideo
+		.Ogg => policy.allowAudioVideo
+		.Utf8Text => policy.allowText
+		.Json => policy.allowJson
+		.Svg => policy.allowActiveMarkup
+		.Html => policy.allowActiveMarkup
+		.Xml => policy.allowActiveMarkup
+		.Elf => policy.allowExecutables
+		.MachO => policy.allowExecutables
+		.PeExe => policy.allowExecutables
+		.Wasm => policy.allowExecutables
+		.Unknown => false
+	}
+}
+
+/// Validates an untrusted file upload against filename safety, magic bytes,
+/// polyglot/script smuggling, declared MIME, extension match, and `policy`.
+pub fun ValidateUpload(
+	filename: String,
+	declaredMime: String,
+	head: Slice[U8],
+	policy: UploadPolicy,
+) -> FileType ! MagicError {
+	if !IsSafeFilename(filename) {
+		return .Err(MagicError{
+			kind: .InvalidFilename
+			message: "magic-mime: unsafe or invalid filename"
+		})
+	}
+	if head.Len() == 0 {
+		return .Err(MagicError{ kind: .EmptyPayload; message: "magic-mime: empty payload" })
+	}
+	let detected = DetectFileType(head)
+	if detected == .Unknown {
+		return .Err(MagicError{
+			kind: .UnknownType
+			message: "magic-mime: unrecognized file signature"
+		})
+	}
+	if detected.IsExecutable() && !policy.allowExecutables {
+		return .Err(MagicError{
+			kind: .ExecutableRejected
+			message: "magic-mime: executable payload rejected"
+		})
+	}
+	if policy.rejectPolyglot && !detected.IsActiveMarkup() && detected != .Json && detected != .Utf8Text {
+		if HasPolyglotMarkup(head) {
+			return .Err(MagicError{
+				kind: .PolyglotDetected
+				message: "magic-mime: active markup or script polyglot detected"
+			})
+		}
+	}
+	if policy.rejectPolyglot && !policy.allowExecutables && MatchBytesAt(head, 0, b"#!") {
+		return .Err(MagicError{
+			kind: .ExecutableRejected
+			message: "magic-mime: shebang script rejected"
+		})
+	}
+	if !IsAllowedByPolicy(detected, policy) {
+		return .Err(MagicError{
+			kind: .TypeDisallowed
+			message: "magic-mime: file type disallowed by upload policy"
+		})
+	}
+	if policy.strictExtMatch {
+		let ext = FilenameExtension(filename.Bytes())
+		if !ExtensionMatchesType(ext, detected) {
+			return .Err(MagicError{
+				kind: .ExtensionMismatch
+				message: "magic-mime: file extension does not match magic bytes"
+			})
+		}
+	}
+	if policy.strictMimeMatch && !MimeMatchesType(declaredMime, detected) {
+		return .Err(MagicError{
+			kind: .MimeMismatch
+			message: "magic-mime: declared MIME does not match detected type"
+		})
+	}
+	.Ok(detected)
+}

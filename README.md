@@ -1,0 +1,25 @@
+# magic-mime
+
+Pure-Lin, zero-dependency, **`@file:NoGC`** file magic-byte sniffer and anti-spoofing / anti-polyglot upload validator (`0.1.0`, `lin >= 0.22.0`). Built for `lin-rails`, `lin-s3`, and any server handling untrusted user uploads.
+
+## Features
+
+- **`DetectFileType(head: Slice[U8]) -> FileType`** (`0 B / 0 allocs`, `--bare` compatible):
+  - Images: `PNG`, `JPEG`, `GIF`, `WebP`, `BMP`, `ICO`
+  - Documents & Archives: `PDF`, `ZIP`, `OOXML-ZIP` (`.docx`/`.xlsx`/`.pptx`), `GZIP`, `ZSTD`, `LZ4`, `TAR` (`ustar`)
+  - Audio / Video: `MP4` (`ftyp`), `FLV`, `WebM` (EBML), `MP3` (ID3 / sync), `WAV`, `FLAC`, `OGG`
+  - Binaries & Scripts: `WASM`, `ELF`, `Mach-O`, `PE-EXE` (`MZ`), `SVG`, `HTML`, `XML`, `JSON`, `UTF-8-Text`, `Unknown`
+- **`ValidateUpload(filename, declaredMime, head, policy) -> FileType ! MagicError`**:
+  - Rejects path-traversal & control-character filenames (`/`, `\`, `..`, NUL, `< 0x20`, `0x7F`, leading/trailing dots or spaces).
+  - Detects disguised executables (`MZ`, `\x7FELF`, Mach-O, `\0asm`, `#!`) and active-content/polyglot payloads (`<script`, `<svg`, `<!doctype html`, `<html`, with optional BOM/whitespace) hidden inside non-HTML/XML uploads.
+  - Enforces extension ↔ magic match, declared MIME ↔ detected MIME match, and category allowlist policies (`StrictImages`, `SafeMedia`, `SafeDocs`).
+- Overflow-safe subtraction bounds (`total - off >= need`) everywhere; zero `unsafe`, zero FFI, zero external deps.
+
+## Non-Goals
+
+- Does not fully parse container bodies (inspects bounded header slices up to 512–1024 B); pair with dedicated parsers (`image`, `zip`, `pdf`) when deep structural validation is required.
+- Does not scan for antivirus/malware signatures inside legitimate archives.
+
+## License
+
+Apache-2.0

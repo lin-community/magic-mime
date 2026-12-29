@@ -1,0 +1,10 @@
+[package]
+name = "magic-mime"
+version = "0.1.0"
+lin = ">=0.22.0"
+entry = "src"
+description = "Pure-Lin zero-dependency @NoGC file magic-byte type sniffer and anti-spoofing/anti-polyglot upload validator."
+description_zh = "纯 Lin 零外部依赖 @NoGC 文件头魔数类型嗅探与防伪造/防多态上传校验库。"
+license = "Apache-2.0"
+
+[dependencies]

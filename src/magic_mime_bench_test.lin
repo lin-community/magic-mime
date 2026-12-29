@@ -1,0 +1,23 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchDetectPng(b: ^testing.Bench) {
+	let head: Slice[U8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x01\x00\x00\x00\x01\x00\x08\x06\x00\x00\x00"
+	b.SetBytes(head.Len())
+	b.Iter { => b.Keep(DetectFileType(head).Code()) }
+}
+
+@Bench
+fun BenchValidateUploadRejectPolyglot(b: ^testing.Bench) {
+	let head: Slice[U8] = b"GIF89a/*<script>alert(1)</script>*/\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+	let policy = UploadPolicy.StrictImages()
+	b.SetBytes(head.Len())
+	b.Iter { =>
+		match ValidateUpload("avatar.gif", "image/gif", head, policy) {
+			.Ok(ft) => b.Keep(ft.Code())
+			.Err(e) => b.Keep(e.kind.Code())
+		}
+	}
+}
