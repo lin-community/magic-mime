@@ -1,5 +1,7 @@
 # magic-mime
 
+English | [简体中文](README.zh-CN.md)
+
 Pure-Lin, zero-dependency, **`@file:NoGC`** file magic-byte sniffer and anti-spoofing / anti-polyglot upload validator (`0.1.0`, `lin >= 0.22.0`). Built for `lin-rails`, `lin-s3`, and any server handling untrusted user uploads.
 
 ## Features
