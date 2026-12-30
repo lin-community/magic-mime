@@ -339,3 +339,70 @@ fun TestConcurrentDetectAndValidateRace(t: ^testing.Test) {
 	}
 	t.Assert(allOk)
 }
+
+@Test
+fun TestSimdPolyglotBoundariesAndAllMarkersParity(t: ^testing.Test) {
+	let imgPolicy = UploadPolicy.StrictImages()
+
+	// 1. Clean 4 KiB PNG header passes ValidateUpload (exercises full U8x16 SIMD loop).
+	var cleanPng = Array[U8, 4096].Zero()
+	cleanPng[0] = 0x89u8
+	cleanPng[1] = b'P'
+	cleanPng[2] = b'N'
+	cleanPng[3] = b'G'
+	cleanPng[4] = b'\r'
+	cleanPng[5] = b'\n'
+	cleanPng[6] = 0x1Au8
+	cleanPng[7] = b'\n'
+	match ValidateUpload("clean.png", "image/png", cleanPng.AsSlice(), imgPolicy) {
+		.Ok(ft) => t.Equal(ft, .Png)
+		.Err(_) => t.Assert(false)
+	}
+
+	// 2. Polyglot markers straddling 16-byte SIMD lane boundaries (offsets 15, 63, 127, 4080).
+	let offsets: List[I64] = [15, 31, 63, 127, 4080]
+	for off in offsets {
+		var buf = Array[U8, 4096].Zero()
+		buf[0] = 0x89u8
+		buf[1] = b'P'
+		buf[2] = b'N'
+		buf[3] = b'G'
+		buf[4] = b'\r'
+		buf[5] = b'\n'
+		buf[6] = 0x1Au8
+		buf[7] = b'\n'
+		let marker = b"<IFRAME src=x>"
+		var k: I64 = 0
+		for k < marker.Len() {
+			buf[off + k] = marker[k]
+			k += 1
+		}
+		t.Assert(IsErrKind(ValidateUpload("poly.png", "image/png", buf.AsSlice(), imgPolicy), .PolyglotDetected))
+	}
+
+	// 3. Uppercase JavaScript: and <!DOCTYPE HTML markers in >= 64B PNG header.
+	var jsBuf = Array[U8, 96].Zero()
+	jsBuf[0] = 0x89u8
+	jsBuf[1] = b'P'
+	jsBuf[2] = b'N'
+	jsBuf[3] = b'G'
+	jsBuf[4] = b'\r'
+	jsBuf[5] = b'\n'
+	jsBuf[6] = 0x1Au8
+	jsBuf[7] = b'\n'
+	let jsPat = b"JaVaScRiPt:alert(1)"
+	var ji: I64 = 0
+	for ji < jsPat.Len() {
+		jsBuf[47 + ji] = jsPat[ji]
+		ji += 1
+	}
+	t.Assert(IsErrKind(ValidateUpload("js.png", "image/png", jsBuf.AsSlice(), imgPolicy), .PolyglotDetected))
+
+	// 4. SVG active markers (onError=, JavaScript:, <?=, <iframe) & OOXML ppt/ + word/ detection.
+	t.Assert(HasSvgActivePolyglot(b"<svg><img onErRoR=1/></svg>"))
+	t.Assert(HasSvgActivePolyglot(b"<svg><a href='JAVASCRIPT:x'></a></svg>"))
+	t.Assert(HasSvgActivePolyglot(b"<svg><?=1?></svg>"))
+	t.Assert(HasSvgActivePolyglot(b"<svg><IFRAME></IFRAME></svg>"))
+	t.Equal(DetectFileType(b"PK\x03\x04\x14\x00\x00\x00word/document.xml"), .OoxmlZip)
+	t.Equal(DetectFileType(b"PK\x03\x04\x14\x00\x00\x00ppt/slides/slide1.xml"), .OoxmlZip)
+}

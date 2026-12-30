@@ -3,6 +3,8 @@
 
 @file:NoGC
 
+import core.simd
+
 pub enum FileType {
 	Png
 	Jpeg
@@ -37,12 +39,14 @@ pub enum FileType {
 }
 
 def FileType: Eq {
+	@Inline
 	pub fun Eq(self, other: FileType) -> Bool {
 		self.Code() == other.Code()
 	}
 }
 
 def FileType {
+	@Inline
 	pub fun Code(self) -> I64 {
 		match self {
 			.Png => 1
@@ -113,6 +117,7 @@ def FileType {
 		}
 	}
 
+	@Inline
 	pub fun IsImage(self) -> Bool {
 		match self {
 			.Png => true
@@ -125,6 +130,7 @@ def FileType {
 		}
 	}
 
+	@Inline
 	pub fun IsExecutable(self) -> Bool {
 		match self {
 			.Elf => true
@@ -135,6 +141,7 @@ def FileType {
 		}
 	}
 
+	@Inline
 	pub fun IsActiveMarkup(self) -> Bool {
 		match self {
 			.Html => true
@@ -144,6 +151,7 @@ def FileType {
 		}
 	}
 
+	@Inline
 	pub fun IsAudioVideo(self) -> Bool {
 		match self {
 			.Mp4 => true
@@ -170,12 +178,14 @@ pub enum MagicErrorKind {
 }
 
 def MagicErrorKind: Eq {
+	@Inline
 	pub fun Eq(self, other: MagicErrorKind) -> Bool {
 		self.Code() == other.Code()
 	}
 }
 
 def MagicErrorKind {
+	@Inline
 	pub fun Code(self) -> I64 {
 		match self {
 			.InvalidFilename => 1
@@ -281,6 +291,7 @@ const MAX_SNIFF_SCAN: I64 = 512
 const MAX_POLYGLOT_SCAN: I64 = 4096
 
 /// Overflow-safe subtraction bounds check (`total - off >= need`).
+@Inline
 fun HasBytes(total: I64, off: I64, need: I64) -> Bool {
 	if off < 0 || need < 0 || total < off {
 		return false
@@ -288,6 +299,7 @@ fun HasBytes(total: I64, off: I64, need: I64) -> Bool {
 	total - off >= need
 }
 
+@Inline
 fun MatchBytesAt(data: Slice[U8], off: I64, pat: Slice[U8]) -> Bool {
 	let n = pat.Len()
 	if !HasBytes(data.Len(), off, n) {
@@ -303,6 +315,7 @@ fun MatchBytesAt(data: Slice[U8], off: I64, pat: Slice[U8]) -> Bool {
 	true
 }
 
+@Inline
 fun ToLowerAscii(b: U8) -> U8 {
 	if b >= 0x41u8 && b <= 0x5Au8 {
 		b + 0x20u8
@@ -311,6 +324,7 @@ fun ToLowerAscii(b: U8) -> U8 {
 	}
 }
 
+@Inline
 fun MatchAsciiFoldAt(data: Slice[U8], off: I64, lowerPat: Slice[U8]) -> Bool {
 	let n = lowerPat.Len()
 	if !HasBytes(data.Len(), off, n) {
@@ -319,6 +333,22 @@ fun MatchAsciiFoldAt(data: Slice[U8], off: I64, lowerPat: Slice[U8]) -> Bool {
 	var i: I64 = 0
 	for i < n {
 		if ToLowerAscii(data[off + i]) != lowerPat[i] {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+@Inline
+fun MatchBytesLimit(data: Slice[U8], limit: I64, off: I64, pat: Slice[U8]) -> Bool {
+	let n = pat.Len()
+	if limit - off < n {
+		return false
+	}
+	var i: I64 = 0
+	for i < n {
+		if data[off + i] != pat[i] {
 			return false
 		}
 		i += 1
@@ -337,18 +367,18 @@ fun ContainsAsciiFold(data: Slice[U8], maxScan: I64, lowerPat: Slice[U8]) -> Boo
 		return false
 	}
 	let last = limit - plen
+	let p0 = lowerPat[0]
 	var i: I64 = 0
 	for i <= last {
-		if ToLowerAscii(data[i]) == lowerPat[0] {
+		if ToLowerAscii(data[i]) == p0 {
 			var matched = true
 			var j: I64 = 1
 			for j < plen {
 				if ToLowerAscii(data[i + j]) != lowerPat[j] {
 					matched = false
-					j = plen
-				} else {
-					j += 1
+					break
 				}
+				j += 1
 			}
 			if matched {
 				return true
@@ -359,64 +389,30 @@ fun ContainsAsciiFold(data: Slice[U8], maxScan: I64, lowerPat: Slice[U8]) -> Boo
 	false
 }
 
-fun ContainsBytes(data: Slice[U8], maxScan: I64, pat: Slice[U8]) -> Bool {
-	let limit = if data.Len() < maxScan {
-		data.Len()
+/// Single-pass OOXML marker scan inside a ZIP header (`[Content_Types].xml`, `word/`, `xl/`, `ppt/`).
+fun HasOoxmlMarker(head: Slice[U8]) -> Bool {
+	let limit = if head.Len() < MAX_SNIFF_SCAN {
+		head.Len()
 	} else {
-		maxScan
+		MAX_SNIFF_SCAN
 	}
-	let plen = pat.Len()
-	if plen == 0 || limit < plen {
-		return false
-	}
-	let last = limit - plen
-	var i: I64 = 0
-	for i <= last {
-		if data[i] == pat[0] {
-			var matched = true
-			var j: I64 = 1
-			for j < plen {
-				if data[i + j] != pat[j] {
-					matched = false
-					j = plen
-				} else {
-					j += 1
-				}
-			}
-			if matched {
+	var i: I64 = 4
+	for i < limit {
+		let b = head[i]
+		if b == b'[' {
+			if MatchBytesLimit(head, limit, i, b"[Content_Types].xml") {
 				return true
 			}
-		}
-		i += 1
-	}
-	false
-}
-
-fun ContainsBytesFrom(data: Slice[U8], startOff: I64, maxScan: I64, pat: Slice[U8]) -> Bool {
-	let limit = if data.Len() < maxScan {
-		data.Len()
-	} else {
-		maxScan
-	}
-	let plen = pat.Len()
-	if startOff < 0 || plen == 0 || limit < startOff || limit - startOff < plen {
-		return false
-	}
-	let last = limit - plen
-	var i = startOff
-	for i <= last {
-		if data[i] == pat[0] {
-			var matched = true
-			var j: I64 = 1
-			for j < plen {
-				if data[i + j] != pat[j] {
-					matched = false
-					j = plen
-				} else {
-					j += 1
-				}
+		} else if b == b'w' {
+			if MatchBytesLimit(head, limit, i, b"word/") {
+				return true
 			}
-			if matched {
+		} else if b == b'x' {
+			if MatchBytesLimit(head, limit, i, b"xl/") {
+				return true
+			}
+		} else if b == b'p' {
+			if MatchBytesLimit(head, limit, i, b"ppt/") {
 				return true
 			}
 		}
@@ -437,13 +433,15 @@ fun IsBinaryControlByte(b: I64) -> Bool {
 	false
 }
 
+@Inline
 fun SkipBom(data: Slice[U8]) -> I64 {
-	if HasBytes(data.Len(), 0, 3) && data[0] == 0xEFu8 && data[1] == 0xBBu8 && data[2] == 0xBFu8 {
+	if data.Len() >= 3 && data[0] == 0xEFu8 && data[1] == 0xBBu8 && data[2] == 0xBFu8 {
 		return 3
 	}
 	0
 }
 
+@Inline
 fun SkipBomAndSpace(data: Slice[U8]) -> I64 {
 	var i = SkipBom(data)
 	let n = data.Len()
@@ -547,105 +545,139 @@ pub fun DetectFileType(head: Slice[U8]) -> FileType {
 	if n == 0 {
 		return .Unknown
 	}
-	// Images
-	if MatchBytesAt(head, 0, b"\x89PNG\r\n\x1a\n") {
-		return .Png
-	}
-	if HasBytes(n, 0, 3) && head[0] == 0xFFu8 && head[1] == 0xD8u8 && head[2] == 0xFFu8 {
-		return .Jpeg
-	}
-	if MatchBytesAt(head, 0, b"GIF87a") || MatchBytesAt(head, 0, b"GIF89a") {
-		return .Gif
-	}
-	if MatchBytesAt(head, 0, b"RIFF") && MatchBytesAt(head, 8, b"WEBP") {
-		return .WebP
-	}
-	if MatchBytesAt(head, 0, b"BM") && n >= 14 {
-		return .Bmp
-	}
-	if HasBytes(n, 0, 4) && head[0] == 0x00u8 && head[1] == 0x00u8 && head[2] == 0x01u8 && head[3] == 0x00u8 {
-		return .Ico
-	}
-	// Documents & Archives
-	if MatchBytesAt(head, 0, b"%PDF-") {
-		return .Pdf
-	}
-	if HasBytes(n, 0, 4) && head[0] == 0x50u8 && head[1] == 0x4Bu8 &&
-			((head[2] == 0x03u8 && head[3] == 0x04u8) || (head[2] == 0x05u8 && head[3] == 0x06u8) ||
-			(head[2] == 0x07u8 && head[3] == 0x08u8)) {
-		if ContainsBytes(head, MAX_SNIFF_SCAN, b"[Content_Types].xml") ||
-				ContainsBytes(head, MAX_SNIFF_SCAN, b"word/") ||
-				ContainsBytes(head, MAX_SNIFF_SCAN, b"xl/") ||
-				ContainsBytes(head, MAX_SNIFF_SCAN, b"ppt/") {
-			return .OoxmlZip
+	let b0 = head[0]
+	// Fast first-byte dispatch for high-priority binary signatures (exact original precedence).
+	if b0 == 0x89u8 {
+		if n >= 8 && head[1] == 0x50u8 && head[2] == 0x4Eu8 && head[3] == 0x47u8 &&
+				head[4] == 0x0Du8 && head[5] == 0x0Au8 && head[6] == 0x1Au8 && head[7] == 0x0Au8 {
+			return .Png
 		}
-		return .Zip
+	} else if b0 == 0xFFu8 {
+		if n >= 3 && head[1] == 0xD8u8 && head[2] == 0xFFu8 {
+			return .Jpeg
+		}
+	} else if b0 == 0x47u8 { // 'G'
+		if n >= 6 && head[1] == 0x49u8 && head[2] == 0x46u8 && head[3] == 0x38u8 &&
+				(head[4] == 0x37u8 || head[4] == 0x39u8) && head[5] == 0x61u8 {
+			return .Gif
+		}
+	} else if b0 == 0x52u8 { // 'R' (RIFF -> WEBP checked before Tar/Mp4)
+		if n >= 12 && head[1] == 0x49u8 && head[2] == 0x46u8 && head[3] == 0x46u8 &&
+				head[8] == 0x57u8 && head[9] == 0x45u8 && head[10] == 0x42u8 && head[11] == 0x50u8 {
+			return .WebP
+		}
+	} else if b0 == 0x42u8 { // 'B'
+		if n >= 14 && head[1] == 0x4Du8 {
+			return .Bmp
+		}
+	} else if b0 == 0x00u8 {
+		if n >= 4 && head[1] == 0x00u8 && head[2] == 0x01u8 && head[3] == 0x00u8 {
+			return .Ico
+		}
+	} else if b0 == 0x25u8 { // '%'
+		if n >= 5 && head[1] == 0x50u8 && head[2] == 0x44u8 && head[3] == 0x46u8 && head[4] == 0x2Du8 {
+			return .Pdf
+		}
+	} else if b0 == 0x50u8 { // 'P'
+		if n >= 4 && head[1] == 0x4Bu8 &&
+				((head[2] == 0x03u8 && head[3] == 0x04u8) ||
+				(head[2] == 0x05u8 && head[3] == 0x06u8) || (head[2] == 0x07u8 && head[3] == 0x08u8)) {
+			if HasOoxmlMarker(head) {
+				return .OoxmlZip
+			}
+			return .Zip
+		}
+	} else if b0 == 0x1Fu8 {
+		if n >= 2 && head[1] == 0x8Bu8 {
+			return .Gzip
+		}
+	} else if b0 == 0x28u8 {
+		if n >= 4 && head[1] == 0xB5u8 && head[2] == 0x2Fu8 && head[3] == 0xFDu8 {
+			return .Zstd
+		}
+	} else if b0 == 0x04u8 {
+		if n >= 4 && head[1] == 0x22u8 && head[2] == 0x4Du8 && head[3] == 0x18u8 {
+			return .Lz4
+		}
 	}
-	if HasBytes(n, 0, 2) && head[0] == 0x1Fu8 && head[1] == 0x8Bu8 {
-		return .Gzip
-	}
-	if HasBytes(n, 0, 4) && head[0] == 0x28u8 && head[1] == 0xB5u8 && head[2] == 0x2Fu8 && head[3] == 0xFDu8 {
-		return .Zstd
-	}
-	if HasBytes(n, 0, 4) && head[0] == 0x04u8 && head[1] == 0x22u8 && head[2] == 0x4Du8 && head[3] == 0x18u8 {
-		return .Lz4
-	}
-	if MatchBytesAt(head, 257, b"ustar") {
+
+	// Offset-based signatures checked in exact original precedence order.
+	if n >= 262 && head[257] == 0x75u8 && head[258] == 0x73u8 && head[259] == 0x74u8 &&
+			head[260] == 0x61u8 && head[261] == 0x72u8 {
 		return .Tar
 	}
-	// Audio / Video
-	if MatchBytesAt(head, 4, b"ftyp") {
+	if n >= 8 && head[4] == 0x66u8 && head[5] == 0x74u8 && head[6] == 0x79u8 && head[7] == 0x70u8 {
 		return .Mp4
 	}
-	if MatchBytesAt(head, 0, b"FLV\x01") {
-		return .Flv
+
+	// Remaining first-byte audio/video & executable signatures.
+	if b0 == 0x46u8 { // 'F'
+		if n >= 4 && head[1] == 0x4Cu8 && head[2] == 0x56u8 && head[3] == 0x01u8 {
+			return .Flv
+		}
+	} else if b0 == 0x1Au8 {
+		if n >= 4 && head[1] == 0x45u8 && head[2] == 0xDFu8 && head[3] == 0xA3u8 {
+			return .WebM
+		}
+	} else if b0 == 0x49u8 { // 'I'
+		if n >= 3 && head[1] == 0x44u8 && head[2] == 0x33u8 {
+			return .Mp3
+		}
+	} else if b0 == 0xFFu8 {
+		if n >= 2 && (head[1] & 0xE0u8) == 0xE0u8 && (head[1] & 0x06u8) != 0x00u8 {
+			return .Mp3
+		}
+	} else if b0 == 0x52u8 { // 'R' (RIFF WAVE)
+		if n >= 12 && head[1] == 0x49u8 && head[2] == 0x46u8 && head[3] == 0x46u8 &&
+				head[8] == 0x57u8 && head[9] == 0x41u8 && head[10] == 0x56u8 && head[11] == 0x45u8 {
+			return .Wav
+		}
+	} else if b0 == 0x66u8 { // 'f'
+		if n >= 4 && head[1] == 0x4Cu8 && head[2] == 0x61u8 && head[3] == 0x43u8 {
+			return .Flac
+		}
+	} else if b0 == 0x4Fu8 { // 'O'
+		if n >= 4 && head[1] == 0x67u8 && head[2] == 0x67u8 && head[3] == 0x53u8 {
+			return .Ogg
+		}
+	} else if b0 == 0x00u8 {
+		if n >= 4 && head[1] == 0x61u8 && head[2] == 0x73u8 && head[3] == 0x6Du8 {
+			return .Wasm
+		}
+	} else if b0 == 0x7Fu8 {
+		if n >= 4 && head[1] == 0x45u8 && head[2] == 0x4Cu8 && head[3] == 0x46u8 {
+			return .Elf
+		}
+	} else if b0 == 0xFEu8 || b0 == 0xCEu8 || b0 == 0xCFu8 || b0 == 0xCAu8 || b0 == 0xBEu8 || b0 == 0xBFu8 {
+		if IsMachO(head) {
+			return .MachO
+		}
+	} else if b0 == 0x4Du8 { // 'M'
+		if n >= 2 && head[1] == 0x5Au8 {
+			return .PeExe
+		}
 	}
-	if HasBytes(n, 0, 4) && head[0] == 0x1Au8 && head[1] == 0x45u8 && head[2] == 0xDFu8 && head[3] == 0xA3u8 {
-		return .WebM
-	}
-	if MatchBytesAt(head, 0, b"ID3") ||
-			(HasBytes(n, 0, 2) && head[0] == 0xFFu8 && (head[1] & 0xE0u8) == 0xE0u8 && (head[1] & 0x06u8) != 0x00u8) {
-		return .Mp3
-	}
-	if MatchBytesAt(head, 0, b"RIFF") && MatchBytesAt(head, 8, b"WAVE") {
-		return .Wav
-	}
-	if MatchBytesAt(head, 0, b"fLaC") {
-		return .Flac
-	}
-	if MatchBytesAt(head, 0, b"OggS") {
-		return .Ogg
-	}
-	// Executables
-	if MatchBytesAt(head, 0, b"\x00asm") {
-		return .Wasm
-	}
-	if MatchBytesAt(head, 0, b"\x7fELF") {
-		return .Elf
-	}
-	if IsMachO(head) {
-		return .MachO
-	}
-	if MatchBytesAt(head, 0, b"MZ") {
-		return .PeExe
-	}
+
 	// Active markup & text (after optional UTF-8 BOM + whitespace)
 	let start = SkipBomAndSpace(head)
 	if start < n {
-		if MatchAsciiFoldAt(head, start, b"<!doctype html") ||
-				MatchAsciiFoldAt(head, start, b"<html") || MatchAsciiFoldAt(head, start, b"<script") {
-			return .Html
-		}
-		if MatchAsciiFoldAt(head, start, b"<svg") {
-			return .Svg
-		}
-		if MatchAsciiFoldAt(head, start, b"<?xml") {
-			if ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"<svg") {
+		let first = head[start]
+		if first == 0x3Cu8 { // '<'
+			if MatchAsciiFoldAt(head, start, b"<!doctype html") ||
+					MatchAsciiFoldAt(head, start, b"<html") ||
+					MatchAsciiFoldAt(head, start, b"<script") {
+				return .Html
+			}
+			if MatchAsciiFoldAt(head, start, b"<svg") {
 				return .Svg
 			}
-			return .Xml
+			if MatchAsciiFoldAt(head, start, b"<?xml") {
+				if ContainsAsciiFold(head, MAX_SNIFF_SCAN, b"<svg") {
+					return .Svg
+				}
+				return .Xml
+			}
 		}
-		let first = head[start]
 		if (first == 0x7Bu8 || first == 0x5Bu8) && IsValidUtf8Head(head) {
 			return .Json
 		}
@@ -658,50 +690,324 @@ pub fun DetectFileType(head: Slice[U8]) -> FileType {
 
 /// Detects leading executable script headers: shebang (`#!`, with optional UTF-8 BOM)
 /// or PHP open tags (`<?php` / `<?=`, with optional UTF-8 BOM and whitespace).
+@Inline
 pub fun HasExecutableScript(head: Slice[U8]) -> Bool {
+	let n = head.Len()
+	if n < 2 {
+		return false
+	}
+	let b0 = head[0]
+	if b0 != 0x23u8 && b0 != 0x3Cu8 && b0 != 0xEFu8 && b0 != 0x20u8 && b0 != 0x09u8 && b0 != 0x0Au8 && b0 != 0x0Du8 {
+		return false
+	}
 	let bomOff = SkipBom(head)
-	if MatchBytesAt(head, bomOff, b"#!") {
+	if n - bomOff >= 2 && head[bomOff] == 0x23u8 && head[bomOff + 1] == 0x21u8 {
 		return true
 	}
 	let start = SkipBomAndSpace(head)
-	MatchAsciiFoldAt(head, start, b"<?php") || MatchBytesAt(head, start, b"<?=")
+	if n - start >= 3 && head[start] == 0x3Cu8 && head[start + 1] == 0x3Fu8 {
+		if head[start + 2] == 0x3Du8 {
+			return true
+		}
+		return n - start >= 5 && (head[start + 2] | 0x20u8) == b'p' &&
+			(head[start + 3] | 0x20u8) == b'h' && (head[start + 4] | 0x20u8) == b'p'
+	}
+	false
 }
 
 /// Detects embedded ZIP archive headers (GIFAR / PNG-ZIP / JPEG-ZIP / PDF-ZIP polyglots)
-/// starting after byte 0 within the bounded scan window.
+/// starting after byte 0 within the bounded scan window in a single pass.
 pub fun HasZipPolyglot(head: Slice[U8]) -> Bool {
-	ContainsBytesFrom(head, 1, MAX_POLYGLOT_SCAN, b"PK\x03\x04") ||
-		ContainsBytesFrom(head, 1, MAX_POLYGLOT_SCAN, b"PK\x05\x06")
+	let limit = if head.Len() < MAX_POLYGLOT_SCAN {
+		head.Len()
+	} else {
+		MAX_POLYGLOT_SCAN
+	}
+	if limit < 5 {
+		return false
+	}
+	let last = limit - 4
+	var i: I64 = 1
+	for i <= last {
+		if head[i] == 0x50u8 && head[i + 1] == 0x4Bu8 &&
+				((head[i + 2] == 0x03u8 && head[i + 3] == 0x04u8) || (head[i + 2] == 0x05u8 && head[i + 3] == 0x06u8)) {
+			return true
+		}
+		i += 1
+	}
+	false
 }
 
-/// Detects active script, HTML-in-SVG, or PHP smuggling inside SVG markup.
+/// Single-pass scanner for active script, HTML-in-SVG, or PHP smuggling inside SVG markup.
 pub fun HasSvgActivePolyglot(head: Slice[U8]) -> Bool {
-	ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<script") ||
-		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<!doctype html") ||
-		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<html") ||
-		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<foreignobject") ||
-		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<iframe") ||
-		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"javascript:") ||
-		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"onload=") ||
-		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"onerror=") ||
-		ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<?php") ||
-		ContainsBytes(head, MAX_POLYGLOT_SCAN, b"<?=")
+	let limit = if head.Len() < MAX_POLYGLOT_SCAN {
+		head.Len()
+	} else {
+		MAX_POLYGLOT_SCAN
+	}
+	var i: I64 = 0
+	for i < limit {
+		let b = head[i]
+		if b == 0x3Cu8 { // '<'
+			if i + 2 < limit {
+				let c1 = head[i + 1]
+				if c1 == 0x3Fu8 { // '?'
+					if head[i + 2] == 0x3Du8 {
+						return true
+					}
+					if limit - i >= 5 && (head[i + 2] | 0x20u8) == b'p' &&
+							(head[i + 3] | 0x20u8) == b'h' && (head[i + 4] | 0x20u8) == b'p' {
+						return true
+					}
+				} else if c1 == 0x21u8 { // '!'
+					if limit - i >= 14 && (head[i + 2] | 0x20u8) == b'd' &&
+							(head[i + 3] | 0x20u8) == b'o' && (head[i + 4] | 0x20u8) == b'c' &&
+							(head[i + 5] | 0x20u8) == b't' && (head[i + 6] | 0x20u8) == b'y' &&
+							(head[i + 7] | 0x20u8) == b'p' && (head[i + 8] | 0x20u8) == b'e' &&
+							head[i + 9] == b' ' && (head[i + 10] | 0x20u8) == b'h' &&
+							(head[i + 11] | 0x20u8) == b't' && (head[i + 12] | 0x20u8) == b'm' &&
+							(head[i + 13] | 0x20u8) == b'l' {
+						return true
+					}
+				} else {
+					let lo1 = c1 | 0x20u8
+					if lo1 == b's' {
+						if limit - i >= 7 && (head[i + 2] | 0x20u8) == b'c' &&
+								(head[i + 3] | 0x20u8) == b'r' && (head[i + 4] | 0x20u8) == b'i' &&
+								(head[i + 5] | 0x20u8) == b'p' && (head[i + 6] | 0x20u8) == b't' {
+							return true
+						}
+					} else if lo1 == b'h' {
+						if limit - i >= 5 && (head[i + 2] | 0x20u8) == b't' &&
+								(head[i + 3] | 0x20u8) == b'm' && (head[i + 4] | 0x20u8) == b'l' {
+							return true
+						}
+					} else if lo1 == b'f' {
+						if limit - i >= 14 && (head[i + 2] | 0x20u8) == b'o' &&
+								(head[i + 3] | 0x20u8) == b'r' && (head[i + 4] | 0x20u8) == b'e' &&
+								(head[i + 5] | 0x20u8) == b'i' && (head[i + 6] | 0x20u8) == b'g' &&
+								(head[i + 7] | 0x20u8) == b'n' && (head[i + 8] | 0x20u8) == b'o' &&
+								(head[i + 9] | 0x20u8) == b'b' && (head[i + 10] | 0x20u8) == b'j' &&
+								(head[i + 11] | 0x20u8) == b'e' &&
+								(head[i + 12] | 0x20u8) == b'c' && (head[i + 13] | 0x20u8) == b't' {
+							return true
+						}
+					} else if lo1 == b'i' {
+						if limit - i >= 7 && (head[i + 2] | 0x20u8) == b'f' &&
+								(head[i + 3] | 0x20u8) == b'r' && (head[i + 4] | 0x20u8) == b'a' &&
+								(head[i + 5] | 0x20u8) == b'm' && (head[i + 6] | 0x20u8) == b'e' {
+							return true
+						}
+					}
+				}
+			}
+		} else if (b | 0x20u8) == b'j' {
+			if limit - i >= 11 && (head[i + 1] | 0x20u8) == b'a' &&
+					(head[i + 2] | 0x20u8) == b'v' && (head[i + 3] | 0x20u8) == b'a' &&
+					(head[i + 4] | 0x20u8) == b's' && (head[i + 5] | 0x20u8) == b'c' &&
+					(head[i + 6] | 0x20u8) == b'r' && (head[i + 7] | 0x20u8) == b'i' &&
+					(head[i + 8] | 0x20u8) == b'p' && (head[i + 9] | 0x20u8) == b't' &&
+					head[i + 10] == b':' {
+				return true
+			}
+		} else if (b | 0x20u8) == b'o' {
+			if limit - i >= 7 && (head[i + 1] | 0x20u8) == b'n' {
+				let c2 = head[i + 2] | 0x20u8
+				if c2 == b'l' && (head[i + 3] | 0x20u8) == b'o' &&
+						(head[i + 4] | 0x20u8) == b'a' && (head[i + 5] | 0x20u8) == b'd' &&
+						head[i + 6] == b'=' {
+					return true
+				}
+				if c2 == b'e' && limit - i >= 8 && (head[i + 3] | 0x20u8) == b'r' &&
+						(head[i + 4] | 0x20u8) == b'r' && (head[i + 5] | 0x20u8) == b'o' &&
+						(head[i + 6] | 0x20u8) == b'r' && head[i + 7] == b'=' {
+					return true
+				}
+			}
+		}
+		i += 1
+	}
+	false
+}
+
+@Inline
+fun MatchJavascriptAt(head: Slice[U8], limit: I64, pos: I64) -> Bool {
+	limit - pos >= 11 && (head[pos + 1] | 0x20u8) == b'a' && (head[pos + 2] | 0x20u8) == b'v' &&
+		(head[pos + 3] | 0x20u8) == b'a' && (head[pos + 4] | 0x20u8) == b's' &&
+		(head[pos + 5] | 0x20u8) == b'c' && (head[pos + 6] | 0x20u8) == b'r' &&
+		(head[pos + 7] | 0x20u8) == b'i' && (head[pos + 8] | 0x20u8) == b'p' &&
+		(head[pos + 9] | 0x20u8) == b't' && head[pos + 10] == b':'
+}
+
+fun MatchBinaryPolyglotLt(head: Slice[U8], limit: I64, pos: I64) -> Bool {
+	if pos + 2 >= limit {
+		return false
+	}
+	let c1 = head[pos + 1]
+	if c1 == 0x3Fu8 { // '?'
+		if head[pos + 2] == 0x3Du8 {
+			return true
+		}
+		return limit - pos >= 5 && (head[pos + 2] | 0x20u8) == b'p' &&
+			(head[pos + 3] | 0x20u8) == b'h' && (head[pos + 4] | 0x20u8) == b'p'
+	}
+	if c1 == 0x21u8 { // '!'
+		return limit - pos >= 14 && (head[pos + 2] | 0x20u8) == b'd' &&
+			(head[pos + 3] | 0x20u8) == b'o' && (head[pos + 4] | 0x20u8) == b'c' &&
+			(head[pos + 5] | 0x20u8) == b't' && (head[pos + 6] | 0x20u8) == b'y' &&
+			(head[pos + 7] | 0x20u8) == b'p' && (head[pos + 8] | 0x20u8) == b'e' &&
+			head[pos + 9] == b' ' && (head[pos + 10] | 0x20u8) == b'h' &&
+			(head[pos + 11] | 0x20u8) == b't' && (head[pos + 12] | 0x20u8) == b'm' &&
+			(head[pos + 13] | 0x20u8) == b'l'
+	}
+	let lo1 = c1 | 0x20u8
+	if lo1 == b's' {
+		if limit - pos >= 7 && (head[pos + 2] | 0x20u8) == b'c' &&
+				(head[pos + 3] | 0x20u8) == b'r' && (head[pos + 4] | 0x20u8) == b'i' &&
+				(head[pos + 5] | 0x20u8) == b'p' && (head[pos + 6] | 0x20u8) == b't' {
+			return true
+		}
+		return limit - pos >= 4 && (head[pos + 2] | 0x20u8) == b'v' && (head[pos + 3] | 0x20u8) == b'g'
+	}
+	if lo1 == b'h' {
+		return limit - pos >= 5 && (head[pos + 2] | 0x20u8) == b't' &&
+			(head[pos + 3] | 0x20u8) == b'm' && (head[pos + 4] | 0x20u8) == b'l'
+	}
+	if lo1 == b'i' {
+		return limit - pos >= 7 && (head[pos + 2] | 0x20u8) == b'f' &&
+			(head[pos + 3] | 0x20u8) == b'r' && (head[pos + 4] | 0x20u8) == b'a' &&
+			(head[pos + 5] | 0x20u8) == b'm' && (head[pos + 6] | 0x20u8) == b'e'
+	}
+	false
+}
+
+/// Safe `core.simd.U8x16` trigger-byte scanner for headers >= 64 bytes.
+fun ScanBinaryPolyglotSimd(head: Slice[U8], limit: I64, checkZip: Bool) -> I64 {
+	let vLt = simd.U8x16.Splat(0x3Cu8)
+	let vCase = simd.U8x16.Splat(0x20u8)
+	let vJ = simd.U8x16.Splat(b'j')
+	let vP = simd.U8x16.Splat(0x50u8)
+	var i: I64 = 0
+	for i + 16 <= limit {
+		let v = simd.U8x16.LoadSlice(head, i)
+		var bits = v.EqMask(vLt) | (v | vCase).EqMask(vJ)
+		if checkZip {
+			bits = bits | v.EqMask(vP)
+		}
+		if bits == 0u32 {
+			i += 16
+			continue
+		}
+		var lane: I64 = 0
+		for lane < 16 {
+			if ((bits >> (lane as U32)) & 1u32) != 0u32 {
+				let pos = i + lane
+				let b = head[pos]
+				if b == 0x3Cu8 {
+					if MatchBinaryPolyglotLt(head, limit, pos) {
+						return 1
+					}
+				} else if (b | 0x20u8) == b'j' {
+					if MatchJavascriptAt(head, limit, pos) {
+						return 1
+					}
+				} else if checkZip && b == 0x50u8 && pos >= 1 && limit - pos >= 4 {
+					if head[pos + 1] == 0x4Bu8 &&
+							((head[pos + 2] == 0x03u8 && head[pos + 3] == 0x04u8) ||
+							(head[pos + 2] == 0x05u8 && head[pos + 3] == 0x06u8)) {
+						return 2
+					}
+				}
+			}
+			lane += 1
+		}
+		i += 16
+	}
+	for i < limit {
+		let b = head[i]
+		if b == 0x3Cu8 {
+			if MatchBinaryPolyglotLt(head, limit, i) {
+				return 1
+			}
+		} else if (b | 0x20u8) == b'j' {
+			if MatchJavascriptAt(head, limit, i) {
+				return 1
+			}
+		} else if checkZip && b == 0x50u8 && i >= 1 && limit - i >= 4 {
+			if head[i + 1] == 0x4Bu8 &&
+					((head[i + 2] == 0x03u8 && head[i + 3] == 0x04u8) || (head[i + 2] == 0x05u8 && head[i + 3] == 0x06u8)) {
+				return 2
+			}
+		}
+		i += 1
+	}
+	0
+}
+
+/// Fused single-pass scanner for active-content/PHP/script polyglots (and optionally embedded ZIP headers).
+/// Returns: 0 = clean, 1 = active markup/script polyglot, 2 = embedded ZIP polyglot.
+fun ScanBinaryPolyglot(head: Slice[U8], checkZip: Bool) -> I64 {
+	let n = head.Len()
+	let bomOff = SkipBom(head)
+	if n - bomOff >= 2 && head[bomOff] == 0x23u8 && head[bomOff + 1] == 0x21u8 {
+		return 1
+	}
+	let limit = if n < MAX_POLYGLOT_SCAN {
+		n
+	} else {
+		MAX_POLYGLOT_SCAN
+	}
+	if limit >= 64 {
+		return ScanBinaryPolyglotSimd(head, limit, checkZip)
+	}
+	var i: I64 = 0
+	for i < limit {
+		let b = head[i]
+		if b == 0x3Cu8 {
+			if MatchBinaryPolyglotLt(head, limit, i) {
+				return 1
+			}
+		} else if (b | 0x20u8) == b'j' {
+			if MatchJavascriptAt(head, limit, i) {
+				return 1
+			}
+		} else if checkZip && b == 0x50u8 && i >= 1 && limit - i >= 4 {
+			if head[i + 1] == 0x4Bu8 &&
+					((head[i + 2] == 0x03u8 && head[i + 3] == 0x04u8) || (head[i + 2] == 0x05u8 && head[i + 3] == 0x06u8)) {
+				return 2
+			}
+		}
+		i += 1
+	}
+	0
+}
+
+/// Single-pass scanner for embedded PHP tags (`<?php` / `<?=`).
+fun HasEmbeddedPhp(head: Slice[U8]) -> Bool {
+	let limit = if head.Len() < MAX_POLYGLOT_SCAN {
+		head.Len()
+	} else {
+		MAX_POLYGLOT_SCAN
+	}
+	var i: I64 = 0
+	for i + 2 < limit {
+		if head[i] == 0x3Cu8 && head[i + 1] == 0x3Fu8 {
+			if head[i + 2] == 0x3Du8 {
+				return true
+			}
+			if limit - i >= 5 && (head[i + 2] | 0x20u8) == b'p' &&
+					(head[i + 3] | 0x20u8) == b'h' && (head[i + 4] | 0x20u8) == b'p' {
+				return true
+			}
+		}
+		i += 1
+	}
+	false
 }
 
 /// Detects active-content, PHP, or script polyglot markers inside header bytes.
 pub fun HasPolyglotMarkup(head: Slice[U8]) -> Bool {
-	if ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<script") ||
-			ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<!doctype html") ||
-			ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<html") ||
-			ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<svg") ||
-			ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<iframe") ||
-			ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"javascript:") ||
-			ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<?php") ||
-			ContainsBytes(head, MAX_POLYGLOT_SCAN, b"<?=") ||
-			MatchBytesAt(head, SkipBom(head), b"#!") {
-		return true
-	}
-	false
+	ScanBinaryPolyglot(head, false) != 0
 }
 
 /// Validates filename against path traversal, separators, NUL, and control characters.
@@ -903,17 +1209,20 @@ pub fun ValidateUpload(
 		return .Err(MagicError{ kind: .EmptyPayload; message: "magic-mime: empty payload" })
 	}
 	let detected = DetectFileType(head)
-	if detected == .Unknown {
-		return .Err(MagicError{
+	match detected {
+		.Unknown => return .Err(MagicError{
 			kind: .UnknownType
 			message: "magic-mime: unrecognized file signature"
 		})
-	}
-	if detected.IsExecutable() && !policy.allowExecutables {
-		return .Err(MagicError{
-			kind: .ExecutableRejected
-			message: "magic-mime: executable payload rejected"
-		})
+		.Elf | .MachO | .PeExe | .Wasm => {
+			if !policy.allowExecutables {
+				return .Err(MagicError{
+					kind: .ExecutableRejected
+					message: "magic-mime: executable payload rejected"
+				})
+			}
+		}
+		_ => {}
 	}
 	if !policy.allowExecutables && HasExecutableScript(head) {
 		return .Err(MagicError{
@@ -922,32 +1231,46 @@ pub fun ValidateUpload(
 		})
 	}
 	if policy.rejectPolyglot {
-		if detected == .Svg && policy.allowActiveMarkup && HasSvgActivePolyglot(head) {
-			return .Err(MagicError{
-				kind: .PolyglotDetected
-				message: "magic-mime: active HTML/script/PHP polyglot inside SVG detected"
-			})
-		}
-		if !detected.IsActiveMarkup() && detected != .Json && detected != .Utf8Text {
-			if HasPolyglotMarkup(head) {
-				return .Err(MagicError{
-					kind: .PolyglotDetected
-					message: "magic-mime: active markup or script polyglot detected"
-				})
+		match detected {
+			.Svg => {
+				if policy.allowActiveMarkup && HasSvgActivePolyglot(head) {
+					return .Err(MagicError{
+						kind: .PolyglotDetected
+						message: "magic-mime: active HTML/script/PHP polyglot inside SVG detected"
+					})
+				}
 			}
-			if detected != .Zip && detected != .OoxmlZip && HasZipPolyglot(head) {
-				return .Err(MagicError{
-					kind: .PolyglotDetected
-					message: "magic-mime: embedded ZIP/GIFAR polyglot detected"
-				})
+			.Html => {}
+			.Utf8Text | .Json | .Xml => {
+				if HasEmbeddedPhp(head) {
+					return .Err(MagicError{
+						kind: .PolyglotDetected
+						message: "magic-mime: embedded PHP polyglot detected"
+					})
+				}
 			}
-		} else if detected == .Utf8Text || detected == .Json || detected == .Xml {
-			if ContainsAsciiFold(head, MAX_POLYGLOT_SCAN, b"<?php") ||
-					ContainsBytes(head, MAX_POLYGLOT_SCAN, b"<?=") {
-				return .Err(MagicError{
-					kind: .PolyglotDetected
-					message: "magic-mime: embedded PHP polyglot detected"
-				})
+			.Zip | .OoxmlZip => {
+				if ScanBinaryPolyglot(head, false) != 0 {
+					return .Err(MagicError{
+						kind: .PolyglotDetected
+						message: "magic-mime: active markup or script polyglot detected"
+					})
+				}
+			}
+			_ => {
+				let poly = ScanBinaryPolyglot(head, true)
+				if poly == 1 {
+					return .Err(MagicError{
+						kind: .PolyglotDetected
+						message: "magic-mime: active markup or script polyglot detected"
+					})
+				}
+				if poly == 2 {
+					return .Err(MagicError{
+						kind: .PolyglotDetected
+						message: "magic-mime: embedded ZIP/GIFAR polyglot detected"
+					})
+				}
 			}
 		}
 	}
