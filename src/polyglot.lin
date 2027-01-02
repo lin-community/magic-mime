@@ -1,0 +1,327 @@
+//! `@NoGC` SIMD-accelerated polyglot, executable script, and active-content scanners.
+
+@file:NoGC
+
+import core.simd
+
+/// Detects leading executable script headers: shebang (`#!`, with optional UTF-8 BOM)
+/// or PHP open tags (`<?php` / `<?=`, with optional UTF-8 BOM and whitespace).
+@Inline
+pub fun HasExecutableScript(head: Slice[U8]) -> Bool {
+	let n = head.Len()
+	if n < 2 {
+		return false
+	}
+	let b0 = head[0]
+	if b0 != 0x23u8 && b0 != 0x3Cu8 && b0 != 0xEFu8 && b0 != 0x20u8 && b0 != 0x09u8 && b0 != 0x0Au8 && b0 != 0x0Du8 {
+		return false
+	}
+	let bomOff = SkipBom(head)
+	if n - bomOff >= 2 && head[bomOff] == 0x23u8 && head[bomOff + 1] == 0x21u8 {
+		return true
+	}
+	let start = SkipBomAndSpace(head)
+	if n - start >= 3 && head[start] == 0x3Cu8 && head[start + 1] == 0x3Fu8 {
+		if head[start + 2] == 0x3Du8 {
+			return true
+		}
+		return n - start >= 5 && (head[start + 2] | 0x20u8) == b'p' &&
+			(head[start + 3] | 0x20u8) == b'h' && (head[start + 4] | 0x20u8) == b'p'
+	}
+	false
+}
+
+/// Detects embedded ZIP archive headers (GIFAR / PNG-ZIP / JPEG-ZIP / PDF-ZIP polyglots)
+/// starting after byte 0 within the bounded scan window in a single pass.
+pub fun HasZipPolyglot(head: Slice[U8]) -> Bool {
+	let limit = if head.Len() < MAX_POLYGLOT_SCAN {
+		head.Len()
+	} else {
+		MAX_POLYGLOT_SCAN
+	}
+	if limit < 5 {
+		return false
+	}
+	let last = limit - 4
+	var i: I64 = 1
+	for i <= last {
+		if head[i] == 0x50u8 && head[i + 1] == 0x4Bu8 &&
+				((head[i + 2] == 0x03u8 && head[i + 3] == 0x04u8) || (head[i + 2] == 0x05u8 && head[i + 3] == 0x06u8)) {
+			return true
+		}
+		i += 1
+	}
+	false
+}
+
+/// Single-pass scanner for active script, HTML-in-SVG, or PHP smuggling inside SVG markup.
+pub fun HasSvgActivePolyglot(head: Slice[U8]) -> Bool {
+	let limit = if head.Len() < MAX_POLYGLOT_SCAN {
+		head.Len()
+	} else {
+		MAX_POLYGLOT_SCAN
+	}
+	var i: I64 = 0
+	for i < limit {
+		let b = head[i]
+		if b == 0x3Cu8 { // '<'
+			if i + 2 < limit {
+				let c1 = head[i + 1]
+				if c1 == 0x3Fu8 { // '?'
+					if head[i + 2] == 0x3Du8 {
+						return true
+					}
+					if limit - i >= 5 && (head[i + 2] | 0x20u8) == b'p' &&
+							(head[i + 3] | 0x20u8) == b'h' && (head[i + 4] | 0x20u8) == b'p' {
+						return true
+					}
+				} else if c1 == 0x21u8 { // '!'
+					if limit - i >= 14 && (head[i + 2] | 0x20u8) == b'd' &&
+							(head[i + 3] | 0x20u8) == b'o' && (head[i + 4] | 0x20u8) == b'c' &&
+							(head[i + 5] | 0x20u8) == b't' && (head[i + 6] | 0x20u8) == b'y' &&
+							(head[i + 7] | 0x20u8) == b'p' && (head[i + 8] | 0x20u8) == b'e' &&
+							head[i + 9] == b' ' && (head[i + 10] | 0x20u8) == b'h' &&
+							(head[i + 11] | 0x20u8) == b't' && (head[i + 12] | 0x20u8) == b'm' &&
+							(head[i + 13] | 0x20u8) == b'l' {
+						return true
+					}
+				} else {
+					let lo1 = c1 | 0x20u8
+					if lo1 == b's' {
+						if limit - i >= 7 && (head[i + 2] | 0x20u8) == b'c' &&
+								(head[i + 3] | 0x20u8) == b'r' && (head[i + 4] | 0x20u8) == b'i' &&
+								(head[i + 5] | 0x20u8) == b'p' && (head[i + 6] | 0x20u8) == b't' {
+							return true
+						}
+					} else if lo1 == b'h' {
+						if limit - i >= 5 && (head[i + 2] | 0x20u8) == b't' &&
+								(head[i + 3] | 0x20u8) == b'm' && (head[i + 4] | 0x20u8) == b'l' {
+							return true
+						}
+					} else if lo1 == b'f' {
+						if limit - i >= 14 && (head[i + 2] | 0x20u8) == b'o' &&
+								(head[i + 3] | 0x20u8) == b'r' && (head[i + 4] | 0x20u8) == b'e' &&
+								(head[i + 5] | 0x20u8) == b'i' && (head[i + 6] | 0x20u8) == b'g' &&
+								(head[i + 7] | 0x20u8) == b'n' && (head[i + 8] | 0x20u8) == b'o' &&
+								(head[i + 9] | 0x20u8) == b'b' && (head[i + 10] | 0x20u8) == b'j' &&
+								(head[i + 11] | 0x20u8) == b'e' &&
+								(head[i + 12] | 0x20u8) == b'c' && (head[i + 13] | 0x20u8) == b't' {
+							return true
+						}
+					} else if lo1 == b'i' {
+						if limit - i >= 7 && (head[i + 2] | 0x20u8) == b'f' &&
+								(head[i + 3] | 0x20u8) == b'r' && (head[i + 4] | 0x20u8) == b'a' &&
+								(head[i + 5] | 0x20u8) == b'm' && (head[i + 6] | 0x20u8) == b'e' {
+							return true
+						}
+					}
+				}
+			}
+		} else if (b | 0x20u8) == b'j' {
+			if limit - i >= 11 && (head[i + 1] | 0x20u8) == b'a' &&
+					(head[i + 2] | 0x20u8) == b'v' && (head[i + 3] | 0x20u8) == b'a' &&
+					(head[i + 4] | 0x20u8) == b's' && (head[i + 5] | 0x20u8) == b'c' &&
+					(head[i + 6] | 0x20u8) == b'r' && (head[i + 7] | 0x20u8) == b'i' &&
+					(head[i + 8] | 0x20u8) == b'p' && (head[i + 9] | 0x20u8) == b't' &&
+					head[i + 10] == b':' {
+				return true
+			}
+		} else if (b | 0x20u8) == b'o' {
+			if limit - i >= 7 && (head[i + 1] | 0x20u8) == b'n' {
+				let c2 = head[i + 2] | 0x20u8
+				if c2 == b'l' && (head[i + 3] | 0x20u8) == b'o' &&
+						(head[i + 4] | 0x20u8) == b'a' && (head[i + 5] | 0x20u8) == b'd' &&
+						head[i + 6] == b'=' {
+					return true
+				}
+				if c2 == b'e' && limit - i >= 8 && (head[i + 3] | 0x20u8) == b'r' &&
+						(head[i + 4] | 0x20u8) == b'r' && (head[i + 5] | 0x20u8) == b'o' &&
+						(head[i + 6] | 0x20u8) == b'r' && head[i + 7] == b'=' {
+					return true
+				}
+			}
+		}
+		i += 1
+	}
+	false
+}
+
+@Inline
+fun MatchJavascriptAt(head: Slice[U8], limit: I64, pos: I64) -> Bool {
+	limit - pos >= 11 && (head[pos + 1] | 0x20u8) == b'a' && (head[pos + 2] | 0x20u8) == b'v' &&
+		(head[pos + 3] | 0x20u8) == b'a' && (head[pos + 4] | 0x20u8) == b's' &&
+		(head[pos + 5] | 0x20u8) == b'c' && (head[pos + 6] | 0x20u8) == b'r' &&
+		(head[pos + 7] | 0x20u8) == b'i' && (head[pos + 8] | 0x20u8) == b'p' &&
+		(head[pos + 9] | 0x20u8) == b't' && head[pos + 10] == b':'
+}
+
+fun MatchBinaryPolyglotLt(head: Slice[U8], limit: I64, pos: I64) -> Bool {
+	if pos + 2 >= limit {
+		return false
+	}
+	let c1 = head[pos + 1]
+	if c1 == 0x3Fu8 { // '?'
+		if head[pos + 2] == 0x3Du8 {
+			return true
+		}
+		return limit - pos >= 5 && (head[pos + 2] | 0x20u8) == b'p' &&
+			(head[pos + 3] | 0x20u8) == b'h' && (head[pos + 4] | 0x20u8) == b'p'
+	}
+	if c1 == 0x21u8 { // '!'
+		return limit - pos >= 14 && (head[pos + 2] | 0x20u8) == b'd' &&
+			(head[pos + 3] | 0x20u8) == b'o' && (head[pos + 4] | 0x20u8) == b'c' &&
+			(head[pos + 5] | 0x20u8) == b't' && (head[pos + 6] | 0x20u8) == b'y' &&
+			(head[pos + 7] | 0x20u8) == b'p' && (head[pos + 8] | 0x20u8) == b'e' &&
+			head[pos + 9] == b' ' && (head[pos + 10] | 0x20u8) == b'h' &&
+			(head[pos + 11] | 0x20u8) == b't' && (head[pos + 12] | 0x20u8) == b'm' &&
+			(head[pos + 13] | 0x20u8) == b'l'
+	}
+	let lo1 = c1 | 0x20u8
+	if lo1 == b's' {
+		if limit - pos >= 7 && (head[pos + 2] | 0x20u8) == b'c' &&
+				(head[pos + 3] | 0x20u8) == b'r' && (head[pos + 4] | 0x20u8) == b'i' &&
+				(head[pos + 5] | 0x20u8) == b'p' && (head[pos + 6] | 0x20u8) == b't' {
+			return true
+		}
+		return limit - pos >= 4 && (head[pos + 2] | 0x20u8) == b'v' && (head[pos + 3] | 0x20u8) == b'g'
+	}
+	if lo1 == b'h' {
+		return limit - pos >= 5 && (head[pos + 2] | 0x20u8) == b't' &&
+			(head[pos + 3] | 0x20u8) == b'm' && (head[pos + 4] | 0x20u8) == b'l'
+	}
+	if lo1 == b'i' {
+		return limit - pos >= 7 && (head[pos + 2] | 0x20u8) == b'f' &&
+			(head[pos + 3] | 0x20u8) == b'r' && (head[pos + 4] | 0x20u8) == b'a' &&
+			(head[pos + 5] | 0x20u8) == b'm' && (head[pos + 6] | 0x20u8) == b'e'
+	}
+	false
+}
+
+/// Safe `core.simd.U8x16` trigger-byte scanner for headers >= 64 bytes.
+fun ScanBinaryPolyglotSimd(head: Slice[U8], limit: I64, checkZip: Bool) -> I64 {
+	let vLt = simd.U8x16.Splat(0x3Cu8)
+	let vCase = simd.U8x16.Splat(0x20u8)
+	let vJ = simd.U8x16.Splat(b'j')
+	let vP = simd.U8x16.Splat(0x50u8)
+	var i: I64 = 0
+	for i + 16 <= limit {
+		let v = simd.U8x16.LoadSlice(head, i)
+		var bits = v.EqMask(vLt) | (v | vCase).EqMask(vJ)
+		if checkZip {
+			bits = bits | v.EqMask(vP)
+		}
+		if bits == 0u32 {
+			i += 16
+			continue
+		}
+		var lane: I64 = 0
+		for lane < 16 {
+			if ((bits >> (lane as U32)) & 1u32) != 0u32 {
+				let pos = i + lane
+				let b = head[pos]
+				if b == 0x3Cu8 {
+					if MatchBinaryPolyglotLt(head, limit, pos) {
+						return 1
+					}
+				} else if (b | 0x20u8) == b'j' {
+					if MatchJavascriptAt(head, limit, pos) {
+						return 1
+					}
+				} else if checkZip && b == 0x50u8 && pos >= 1 && limit - pos >= 4 {
+					if head[pos + 1] == 0x4Bu8 &&
+							((head[pos + 2] == 0x03u8 && head[pos + 3] == 0x04u8) ||
+							(head[pos + 2] == 0x05u8 && head[pos + 3] == 0x06u8)) {
+						return 2
+					}
+				}
+			}
+			lane += 1
+		}
+		i += 16
+	}
+	for i < limit {
+		let b = head[i]
+		if b == 0x3Cu8 {
+			if MatchBinaryPolyglotLt(head, limit, i) {
+				return 1
+			}
+		} else if (b | 0x20u8) == b'j' {
+			if MatchJavascriptAt(head, limit, i) {
+				return 1
+			}
+		} else if checkZip && b == 0x50u8 && i >= 1 && limit - i >= 4 {
+			if head[i + 1] == 0x4Bu8 &&
+					((head[i + 2] == 0x03u8 && head[i + 3] == 0x04u8) || (head[i + 2] == 0x05u8 && head[i + 3] == 0x06u8)) {
+				return 2
+			}
+		}
+		i += 1
+	}
+	0
+}
+
+/// Fused single-pass scanner for active-content/PHP/script polyglots (and optionally embedded ZIP headers).
+/// Returns: 0 = clean, 1 = active markup/script polyglot, 2 = embedded ZIP polyglot.
+fun ScanBinaryPolyglot(head: Slice[U8], checkZip: Bool) -> I64 {
+	let n = head.Len()
+	let bomOff = SkipBom(head)
+	if n - bomOff >= 2 && head[bomOff] == 0x23u8 && head[bomOff + 1] == 0x21u8 {
+		return 1
+	}
+	let limit = if n < MAX_POLYGLOT_SCAN {
+		n
+	} else {
+		MAX_POLYGLOT_SCAN
+	}
+	if limit >= 64 {
+		return ScanBinaryPolyglotSimd(head, limit, checkZip)
+	}
+	var i: I64 = 0
+	for i < limit {
+		let b = head[i]
+		if b == 0x3Cu8 {
+			if MatchBinaryPolyglotLt(head, limit, i) {
+				return 1
+			}
+		} else if (b | 0x20u8) == b'j' {
+			if MatchJavascriptAt(head, limit, i) {
+				return 1
+			}
+		} else if checkZip && b == 0x50u8 && i >= 1 && limit - i >= 4 {
+			if head[i + 1] == 0x4Bu8 &&
+					((head[i + 2] == 0x03u8 && head[i + 3] == 0x04u8) || (head[i + 2] == 0x05u8 && head[i + 3] == 0x06u8)) {
+				return 2
+			}
+		}
+		i += 1
+	}
+	0
+}
+
+/// Single-pass scanner for embedded PHP tags (`<?php` / `<?=`).
+fun HasEmbeddedPhp(head: Slice[U8]) -> Bool {
+	let limit = if head.Len() < MAX_POLYGLOT_SCAN {
+		head.Len()
+	} else {
+		MAX_POLYGLOT_SCAN
+	}
+	var i: I64 = 0
+	for i + 2 < limit {
+		if head[i] == 0x3Cu8 && head[i + 1] == 0x3Fu8 {
+			if head[i + 2] == 0x3Du8 {
+				return true
+			}
+			if limit - i >= 5 && (head[i + 2] | 0x20u8) == b'p' &&
+					(head[i + 3] | 0x20u8) == b'h' && (head[i + 4] | 0x20u8) == b'p' {
+				return true
+			}
+		}
+		i += 1
+	}
+	false
+}
+
+/// Detects active-content, PHP, or script polyglot markers inside header bytes.
+pub fun HasPolyglotMarkup(head: Slice[U8]) -> Bool {
+	ScanBinaryPolyglot(head, false) != 0
+}

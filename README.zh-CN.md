@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-纯 Lin 零外部依赖 **`@file:NoGC`** 文件头魔数真实类型嗅探与防伪造/防多态上传校验库（`0.1.2`，`lin >= 0.22.0-rc.1`），面向 `lin-rails`、`lin-s3` 等需要处理不可信用户上传的服务端场景。
+纯 Lin 零外部依赖 **`@file:NoGC`** 文件头魔数真实类型嗅探与防伪造/防多态上传校验库（`0.1.4`，`lin >= 0.22.0`），面向 `lin-rails`、`lin-s3` 等需要处理不可信用户上传的服务端场景。
 
 ## 核心特性
 
@@ -16,12 +16,12 @@
 
 ## 基准测试
 
-在 `Lin 0.22.0-rc.1`（`aarch64-macos`，`--opt speed --samples 5 --time 200ms`）上实测：
+在 `Lin 0.22.0`（`aarch64-macos`，`lin bench --opt speed --time 100ms --samples 5 .`）上实测：
 
-| 基准项 | `0.1.1` 基线 | `0.1.2` 优化后 | 加速比 | 吞吐量 | 内存 / 分配次数 |
-| --- | --- | --- | --- | --- | --- |
-| `BenchValidateUploadRejectPolyglot` | `266.9 ns`（`182.2 MB/s`） | **`108.7 ns`** | **2.46x** | **`447.4 MB/s`** | `0 B / 0 allocs` |
-| `BenchDetectPng` | `34.5 ns`（`801.9 MB/s`） | **`18.7 ns`** | **1.84x** | **`1.45 GB/s`** | `0 B / 0 allocs` |
+| 基准项 | `0.1.4` 中位数 | 吞吐量 | 内存 / 分配次数 |
+| --- | ---: | ---: | ---: |
+| `BenchValidateUploadRejectPolyglot` | **`130.1 ns`** | **`373.7 MB/s`** | `0 B / 0 allocs` |
+| `BenchDetectPng` | **`21.5 ns`** | **`1.26 GB/s`** | `0 B / 0 allocs` |
 
 ## 非目标与边界
 

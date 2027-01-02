@@ -54,11 +54,14 @@ jobs:
 
       - name: Type check
         run: |
-          lin check --deny-warnings .
+          lin check --deny-warnings --include-tests .
           lin check --bare --deny-warnings .
 
       - name: Run tests
         run: lin test --no-cache -v .
+
+      - name: Run tests (opt speed)
+        run: lin test --no-cache --opt speed -v .
 
       - name: Run tests with race detector
         if: runner.os == 'Linux'
@@ -152,9 +155,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import pathlib, sys
-          ALLOWLIST = {
-              "src/magic_mime.lin": 1299,
-          }
+          ALLOWLIST = {}
           bad = []
           for p in sorted(pathlib.Path(".").rglob("*.lin")):
               parts = p.relative_to(".").parts

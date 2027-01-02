@@ -1,0 +1,288 @@
+//! File type, error, and upload policy definitions for `magic-mime`.
+
+@file:NoGC
+
+pub enum FileType {
+	Png
+	Jpeg
+	Gif
+	WebP
+	Bmp
+	Ico
+	Pdf
+	Zip
+	OoxmlZip
+	Gzip
+	Zstd
+	Lz4
+	Tar
+	Mp4
+	Flv
+	WebM
+	Mp3
+	Wav
+	Flac
+	Ogg
+	Wasm
+	Elf
+	MachO
+	PeExe
+	Svg
+	Html
+	Xml
+	Json
+	Utf8Text
+	Unknown
+}
+
+def FileType: Eq {
+	@Inline
+	pub fun Eq(self, other: FileType) -> Bool {
+		self.Code() == other.Code()
+	}
+}
+
+def FileType {
+	@Inline
+	pub fun Code(self) -> I64 {
+		match self {
+			.Png => 1
+			.Jpeg => 2
+			.Gif => 3
+			.WebP => 4
+			.Bmp => 5
+			.Ico => 6
+			.Pdf => 7
+			.Zip => 8
+			.OoxmlZip => 9
+			.Gzip => 10
+			.Zstd => 11
+			.Lz4 => 12
+			.Tar => 13
+			.Mp4 => 14
+			.Flv => 15
+			.WebM => 16
+			.Mp3 => 17
+			.Wav => 18
+			.Flac => 19
+			.Ogg => 20
+			.Wasm => 21
+			.Elf => 22
+			.MachO => 23
+			.PeExe => 24
+			.Svg => 25
+			.Html => 26
+			.Xml => 27
+			.Json => 28
+			.Utf8Text => 29
+			.Unknown => 0
+		}
+	}
+
+	pub fun MimeType(self) -> String {
+		match self {
+			.Png => "image/png"
+			.Jpeg => "image/jpeg"
+			.Gif => "image/gif"
+			.WebP => "image/webp"
+			.Bmp => "image/bmp"
+			.Ico => "image/x-icon"
+			.Pdf => "application/pdf"
+			.Zip => "application/zip"
+			.OoxmlZip => "application/vnd.openxmlformats-officedocument"
+			.Gzip => "application/gzip"
+			.Zstd => "application/zstd"
+			.Lz4 => "application/x-lz4"
+			.Tar => "application/x-tar"
+			.Mp4 => "video/mp4"
+			.Flv => "video/x-flv"
+			.WebM => "video/webm"
+			.Mp3 => "audio/mpeg"
+			.Wav => "audio/wav"
+			.Flac => "audio/flac"
+			.Ogg => "audio/ogg"
+			.Wasm => "application/wasm"
+			.Elf => "application/x-elf"
+			.MachO => "application/x-mach-binary"
+			.PeExe => "application/vnd.microsoft.portable-executable"
+			.Svg => "image/svg+xml"
+			.Html => "text/html"
+			.Xml => "application/xml"
+			.Json => "application/json"
+			.Utf8Text => "text/plain"
+			.Unknown => "application/octet-stream"
+		}
+	}
+
+	@Inline
+	pub fun IsImage(self) -> Bool {
+		match self {
+			.Png => true
+			.Jpeg => true
+			.Gif => true
+			.WebP => true
+			.Bmp => true
+			.Ico => true
+			_ => false
+		}
+	}
+
+	@Inline
+	pub fun IsExecutable(self) -> Bool {
+		match self {
+			.Elf => true
+			.MachO => true
+			.PeExe => true
+			.Wasm => true
+			_ => false
+		}
+	}
+
+	@Inline
+	pub fun IsActiveMarkup(self) -> Bool {
+		match self {
+			.Html => true
+			.Svg => true
+			.Xml => true
+			_ => false
+		}
+	}
+
+	@Inline
+	pub fun IsAudioVideo(self) -> Bool {
+		match self {
+			.Mp4 => true
+			.Flv => true
+			.WebM => true
+			.Mp3 => true
+			.Wav => true
+			.Flac => true
+			.Ogg => true
+			_ => false
+		}
+	}
+}
+
+pub enum MagicErrorKind {
+	InvalidFilename
+	EmptyPayload
+	TypeDisallowed
+	ExtensionMismatch
+	MimeMismatch
+	ExecutableRejected
+	PolyglotDetected
+	UnknownType
+}
+
+def MagicErrorKind: Eq {
+	@Inline
+	pub fun Eq(self, other: MagicErrorKind) -> Bool {
+		self.Code() == other.Code()
+	}
+}
+
+def MagicErrorKind {
+	@Inline
+	pub fun Code(self) -> I64 {
+		match self {
+			.InvalidFilename => 1
+			.EmptyPayload => 2
+			.TypeDisallowed => 3
+			.ExtensionMismatch => 4
+			.MimeMismatch => 5
+			.ExecutableRejected => 6
+			.PolyglotDetected => 7
+			.UnknownType => 8
+		}
+	}
+
+	pub fun ToStaticString(self) -> String {
+		match self {
+			.InvalidFilename => "invalid_filename"
+			.EmptyPayload => "empty_payload"
+			.TypeDisallowed => "type_disallowed"
+			.ExtensionMismatch => "extension_mismatch"
+			.MimeMismatch => "mime_mismatch"
+			.ExecutableRejected => "executable_rejected"
+			.PolyglotDetected => "polyglot_detected"
+			.UnknownType => "unknown_type"
+		}
+	}
+}
+
+pub struct MagicError {
+	pub kind: MagicErrorKind
+	pub message: String
+}
+
+pub struct UploadPolicy {
+	pub allowImages: Bool
+	pub allowPdf: Bool
+	pub allowArchives: Bool
+	pub allowOffice: Bool
+	pub allowAudioVideo: Bool
+	pub allowText: Bool
+	pub allowJson: Bool
+	pub allowActiveMarkup: Bool
+	pub allowExecutables: Bool
+	pub strictExtMatch: Bool
+	pub strictMimeMatch: Bool
+	pub rejectPolyglot: Bool
+}
+
+def UploadPolicy {
+	pub fun StrictImages() -> UploadPolicy {
+		UploadPolicy{
+			allowImages: true
+			allowPdf: false
+			allowArchives: false
+			allowOffice: false
+			allowAudioVideo: false
+			allowText: false
+			allowJson: false
+			allowActiveMarkup: false
+			allowExecutables: false
+			strictExtMatch: true
+			strictMimeMatch: true
+			rejectPolyglot: true
+		}
+	}
+
+	pub fun SafeMedia() -> UploadPolicy {
+		UploadPolicy{
+			allowImages: true
+			allowPdf: false
+			allowArchives: false
+			allowOffice: false
+			allowAudioVideo: true
+			allowText: false
+			allowJson: false
+			allowActiveMarkup: false
+			allowExecutables: false
+			strictExtMatch: true
+			strictMimeMatch: true
+			rejectPolyglot: true
+		}
+	}
+
+	pub fun SafeDocs() -> UploadPolicy {
+		UploadPolicy{
+			allowImages: true
+			allowPdf: true
+			allowArchives: true
+			allowOffice: true
+			allowAudioVideo: false
+			allowText: true
+			allowJson: true
+			allowActiveMarkup: false
+			allowExecutables: false
+			strictExtMatch: true
+			strictMimeMatch: true
+			rejectPolyglot: true
+		}
+	}
+}
+
+const MAX_FILENAME_BYTES: I64 = 255
+const MAX_SNIFF_SCAN: I64 = 512
+const MAX_POLYGLOT_SCAN: I64 = 4096

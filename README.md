@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Pure-Lin, zero-dependency, **`@file:NoGC`** file magic-byte sniffer and anti-spoofing / anti-polyglot upload validator (`0.1.2`, `lin >= 0.22.0-rc.1`). Built for `lin-rails`, `lin-s3`, and any server handling untrusted user uploads.
+Pure-Lin, zero-dependency, **`@file:NoGC`** file magic-byte sniffer and anti-spoofing / anti-polyglot upload validator (`0.1.4`, `lin >= 0.22.0`). Built for `lin-rails`, `lin-s3`, and any server handling untrusted user uploads.
 
 ## Features
 
@@ -19,12 +19,12 @@ Pure-Lin, zero-dependency, **`@file:NoGC`** file magic-byte sniffer and anti-spo
 
 ## Benchmarks
 
-Verified on `Lin 0.22.0-rc.1` (`aarch64-macos`, `--opt speed --samples 5 --time 200ms`):
+Verified on `Lin 0.22.0` (`aarch64-macos`, `lin bench --opt speed --time 100ms --samples 5 .`):
 
-| Benchmark | `0.1.1` Baseline | `0.1.2` Optimized | Speedup | Throughput | Memory / Allocs |
-| --- | --- | --- | --- | --- | --- |
-| `BenchValidateUploadRejectPolyglot` | `266.9 ns` (`182.2 MB/s`) | **`108.7 ns`** | **2.46x** | **`447.4 MB/s`** | `0 B / 0 allocs` |
-| `BenchDetectPng` | `34.5 ns` (`801.9 MB/s`) | **`18.7 ns`** | **1.84x** | **`1.45 GB/s`** | `0 B / 0 allocs` |
+| Benchmark | `0.1.4` Median | Throughput | Memory / Allocs |
+| --- | ---: | ---: | ---: |
+| `BenchValidateUploadRejectPolyglot` | **`130.1 ns`** | **`373.7 MB/s`** | `0 B / 0 allocs` |
+| `BenchDetectPng` | **`21.5 ns`** | **`1.26 GB/s`** | `0 B / 0 allocs` |
 
 ## Non-Goals
 
